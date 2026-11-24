@@ -1,7 +1,7 @@
 /*
  * admin-rekam.js — modul rekam jejak di bagian "Tentang Saya":
  *   Sertifikat (PDF privat → gambar publik via pdf.js), Agenda Kegiatan (kuliah/seminar/rapat, berulang mingguan),
- *   Kinerja Harian, dan Wawasan & Insight (artikel terjadwal).
+ *   dan Wawasan & Insight (artikel terjadwal). Kinerja Harian ada di admin-ekinerja.js (memakai bantuan A.rekam dari berkas ini).
  * Data disimpan lewat konten.* (CRUD generik); PDF sertifikat lewat sertifikat.pdf / sertifikat.gambar / sertifikat.privat.
  * Semua isi dari server ditampilkan lewat esc() — tidak ada innerHTML dari data mentah.
  */
@@ -660,67 +660,12 @@
   A.kolase = { tataLetak: tataLetak, aturTerbaik: aturTerbaik, pilihOtomatis: pilihOtomatis };
 
   /* =====================================================================
-   * MODUL: KINERJA HARIAN
+   * KINERJA HARIAN — modulnya pindah ke admin-ekinerja.js (v1.13: e-Kinerja, SKP, rekap, asisten AI).
+   * Bantuan bersama di berkas ini dibagikan lewat A.rekam agar tampilan & perilaku tetap seragam.
    * ===================================================================== */
-  A.MODUL.kinerja = { judul: 'Kinerja Harian', ikon: 'task_alt', render: function (el, param) {
-    var f = { cari: '', bulan: '', status: '' }, n = PER_HAL;
-    var gambar = function () {
-      var semua = A.S.cache.konten.Kinerja || [], bln = API.hariIniYmd().slice(0, 7);
-      var rows = semua.filter(function (r) { return cocokCari(r, f.cari) && (!f.bulan || String(r.tanggal).slice(0, 7) === f.bulan) && (!f.status || r.tampil === f.status); });
-      var p = potong(rows, n), bulanIni = semua.filter(function (r) { return String(r.tanggal).slice(0, 7) === bln; }).length;
-      var bulanAda = {}; semua.forEach(function (r) { var b = String(r.tanggal).slice(0, 7); if (/^\d{4}-\d{2}$/.test(b)) bulanAda[b] = (bulanAda[b] || 0) + 1; });
-      el.innerHTML = kepala('Kinerja Harian', 'Catatan kegiatan dan hasil kerja harian. Yang diaktifkan tampil di situs (' + 60 + ' terbaru); semuanya bisa diekspor ke Excel untuk laporan.', '<button class="btn btn-garis" type="button" id="b-ekspor"><span class="ms">download</span>Ekspor Excel</button><button class="btn btn-utama" type="button" id="b-tambah"><span class="ms">add</span>Catat kinerja</button>', 'about') +
-        '<div class="grid-kpi">' + kpi('Total catatan', 'task_alt', A.angka(semua.length), Object.keys(bulanAda).length + ' bulan') + kpi('Bulan ini', 'calendar_month', A.angka(bulanIni), e(bulanTahun(bln))) +
-        kpi('Tampil di situs', 'public', A.angka(semua.filter(function (r) { return r.tampil === 'Ya'; }).length), 'diaktifkan') + kpi('Dengan foto', 'photo_camera', A.angka(semua.filter(function (r) { return r.url_foto; }).length), 'dokumentasi') + '</div>' +
-        '<section class="panel"><div class="alat"><span class="cari"><span class="ms">search</span><input class="input" id="cari" placeholder="Cari kegiatan atau uraian…" value="' + e(f.cari) + '" aria-label="Cari kinerja"></span>' +
-        '<select class="input" id="f-bulan" aria-label="Filter bulan"><option value="">Semua bulan</option>' + Object.keys(bulanAda).sort().reverse().map(function (b) { return '<option value="' + b + '"' + (f.bulan === b ? ' selected' : '') + '>' + e(bulanTahun(b)) + ' (' + bulanAda[b] + ')</option>'; }).join('') + '</select>' +
-        '<select class="input" id="f-st" aria-label="Filter status"><option value="">Semua status</option><option value="Ya"' + (f.status === 'Ya' ? ' selected' : '') + '>Tampil</option><option value="Tidak"' + (f.status === 'Tidak' ? ' selected' : '') + '>Disembunyikan</option></select></div>' +
-        (rows.length ? '<div class="daftar-item" id="daftar">' + p.rows.map(item).join('') + '</div>' + p.lebih : A.kosong('task_alt', semua.length ? 'Tidak ada catatan yang cocok.' : 'Belum ada catatan kinerja.')) + '</section>';
-      $('#b-tambah').onclick = function () { form({}); };
-      if ($('#b-lebih')) $('#b-lebih').onclick = function () { n += PER_HAL; gambar(); };
-      var tm; $('#cari').oninput = function () { var v = this.value; clearTimeout(tm); tm = setTimeout(function () { f.cari = v; n = PER_HAL; gambar(); var c = $('#cari'); c.focus(); c.setSelectionRange(v.length, v.length); }, 300); };
-      $('#f-bulan').onchange = function () { f.bulan = this.value; n = PER_HAL; gambar(); };
-      $('#f-st').onchange = function () { f.status = this.value; n = PER_HAL; gambar(); };
-      $('#b-ekspor').onclick = function () {
-        var b = this; A.sibuk(b, true);
-        A.ekspor('Kinerja-Harian' + (f.bulan ? '-' + f.bulan : '') + '-' + API.hariIniYmd(), [{ nama: 'Kinerja', rows: rows.slice().reverse().map(function (r) { return { Tanggal: r.tanggal, Hari: API.HARI[new Date(r.tanggal + 'T12:00:00').getDay()] || '', Kegiatan: r.kegiatan, 'Uraian / Output': r.output, Foto: r.url_foto ? 'Ada' : '', 'Tampil di situs': r.tampil }; }) }])
-          .then(function () { A.sibuk(b, false); toast('Berkas Excel diunduh.'); }).catch(function (x) { A.sibuk(b, false); toast(x.message, 'galat'); });
-      };
-      pasangAksiDaftar(el, 'Kinerja', { tunggal: 'catatan kinerja', ubah: form, gambarUlang: gambar, setelahTampil: gambar,
-        salin: function (r) { form({ kegiatan: r.kegiatan, output: r.output, tampil: r.tampil }, true); } });
-    };
-    var item = function (r) {
-      return '<div class="item' + (r.tampil !== 'Ya' ? ' tersembunyi' : '') + '" data-id="' + e(r.id) + '"><span class="gambar" style="width:56px;height:56px">' + (r.url_foto ? '<img src="' + e(r.url_foto) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="ms">task_alt</span>') + '</span>' +
-        '<span class="badan"><b>' + e(r.kegiatan) + '</b><small style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal">' + e(API.tglHari(r.tanggal) + (r.output ? ' · ' + r.output : '')) + '</small></span><span class="ujung">' + saklarItem(r) +
-        tombolMini('data-salin', 'content_copy', 'Catat lagi (salin)') + tombolMini('data-ubah', 'edit', 'Ubah') + tombolMini('data-hapus', 'delete', 'Hapus', true) + '</span></div>';
-    };
-    var form = function (x, salinan) {
-      var baru = !x.id, kol = null, keg = {};
-      (A.S.cache.konten.Kinerja || []).forEach(function (r) { if (r.kegiatan) keg[r.kegiatan] = 1; });
-      ['Rapat Koordinasi', 'Rapat Undangan', 'Monitoring Kegiatan', 'Pengawasan Lapangan', 'Penyusunan Dokumen', 'Pelayanan', 'Pengembangan Aplikasi'].forEach(function (k) { keg[k] = 1; });
-      A.modal({ judul: salinan ? 'Catat kinerja (salinan)' : (baru ? 'Catat' : 'Ubah') + ' kinerja', lebar: true, isi: '<form id="f-kin" novalidate><div class="grid-form">' +
-        A.bidang({ k: 'tanggal', label: 'Tanggal', tipe: 'date', nilai: x.tanggal || API.hariIniYmd(), wajib: true }) +
-        A.bidang({ k: 'kegiatan', label: 'Jenis kegiatan', nilai: x.kegiatan, wajib: true, maks: 100, atribut: ' list="dl-keg"' }) + '<datalist id="dl-keg">' + Object.keys(keg).map(function (k) { return '<option value="' + e(k) + '">'; }).join('') + '</datalist>' +
-        A.bidang({ k: 'output', label: 'Uraian / output', tipe: 'textarea', nilai: x.output, maks: 1500, penuh: true, baris: 5, bantu: '<span id="hit-out">' + String(x.output || '').length + '</span>/1.500 · mis. hasil rapat, jumlah kapal diawasi, dokumen yang diselesaikan.' }) +
-        blokKolase(x.url_foto) + '<input type="hidden" name="url_foto" value="' + e(x.url_foto) + '">' +
-        A.bidang({ k: 'tampil', label: 'Tampilkan di situs', tipe: 'saklar', nilai: x.tampil === undefined ? true : x.tampil, penuh: true, bantu: 'Matikan untuk kegiatan internal yang tidak perlu dipublikasikan.' }) + '</div></form>',
-        tombol: [{ teks: 'Batal' }, { teks: '<span class="ms">save</span>' + (baru ? 'Simpan catatan' : 'Simpan'), kelas: 'btn-utama', aksi: function (mm) {
-          var fm = $('#f-kin', mm.isi), data = A.ambil(fm);
-          if (x.id) data.id = x.id;
-          if (kol.hapus()) data.url_foto = '';
-          var kirim = { tabel: 'Kinerja', data: data };
-          return kol.berkas().then(function (b) {
-            if (b) kirim.berkas = { nama: b.nama, mime: b.mime, b64: b.b64 };
-            return kirimForm(fm, 'Kinerja', kirim, gambar);
-          }).catch(function (z) { toast(z.message, 'galat'); return false; });
-        } }],
-        saatBuka: function (m) {
-          kol = pasangKolase(m.isi, x.url_foto);
-          var o = $('[name=output]', m.isi); o.addEventListener('input', function () { $('#hit-out', m.isi).textContent = o.value.length; });
-        } });
-    };
-    daftar('Kinerja').then(function () { gambar(); if (param && param[0] === 'baru') form({}); }).catch(function (x) { galatModul(el, x); });
-  } };
+  A.rekam = { daftar: daftar, simpanLokal: simpanLokal, galatModul: galatModul, kepala: kepala, kpi: kpi, saklarItem: saklarItem, tombolMini: tombolMini,
+    cocokCari: cocokCari, bulanTahun: bulanTahun, pasangAksiDaftar: pasangAksiDaftar, potong: potong, kirimForm: kirimForm,
+    blokKolase: blokKolase, pasangKolase: pasangKolase, PER_HAL: PER_HAL };
 
   /* =====================================================================
    * MODUL: WAWASAN & INSIGHT
