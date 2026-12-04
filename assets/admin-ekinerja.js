@@ -1,9 +1,10 @@
 /*
- * admin-ekinerja.js — modul KINERJA HARIAN (v1.13):
+ * admin-ekinerja.js — modul KINERJA HARIAN (v2.1.0):
  *   1. Catatan Harian  — catatan kegiatan + kaitan ke SKP (e-Kinerja pribadi), bukti & catatan pribadi
  *   2. Rekap SKP       — realisasi per indikator, per bulan, hari kerja kosong, catatan yang perlu dilengkapi
  *   3. Kelola SKP      — SKP → RHK → indikator; Salin untuk SKP baru (SK baru, Plt. baru, tahun baru)
- *   4. Asisten AI      — Claude / Gemini / Grok: rapikan kalimat & draf laporan (tidak pernah menyimpan sendiri)
+ *   4. Asisten AI      — rapikan kalimat & draf laporan (tidak pernah menyimpan sendiri). v2.1.0: banyak penyedia
+ *                        (Gemini, Groq, OpenRouter, Mistral, Claude, Grok, …) + failover + pilih model (assets/ai-setup.js)
  * Situs publik tetap hanya menerima tanggal, kegiatan, uraian, dan foto dari catatan yang diaktifkan.
  * SKP, kaitan, bukti, dan catatan pribadi hanya ada di dashboard ini.
  * Memakai bantuan bersama dari admin-rekam.js (A.rekam). Semua isi server ditampilkan lewat esc().
@@ -14,7 +15,6 @@
   var STATUS = ['Selesai', 'Berjalan', 'Tertunda'], WARNA_STATUS = { Selesai: 'hijau', Berjalan: 'biru', Tertunda: 'oranye' };
   var ASPEK = ['Kuantitas', 'Kualitas', 'Waktu', 'Biaya'];
   var TAB = [['catatan', 'Catatan Harian', 'edit_note'], ['rekap', 'Rekap SKP', 'monitoring'], ['skp', 'Kelola SKP', 'assignment'], ['ai', 'Asisten AI', 'auto_awesome']];
-  var PENYEDIA = [['claude', 'Claude (Anthropic)', 'ANTHROPIC_API_KEY'], ['gemini', 'Gemini (Google)', 'GEMINI_API_KEY'], ['grok', 'Grok (xAI)', 'XAI_API_KEY']];
   var KEG_BAWAAN = ['Monitoring Pengoperasian Pelabuhan', 'Pengawasan Lapangan', 'Penyusunan Laporan Pengawasan', 'Rapat Koordinasi', 'Rapat Undangan', 'Penyusunan Dokumen', 'Pelayanan', 'Pengembangan Aplikasi'];
 
   /* =====================================================================
@@ -140,8 +140,14 @@
       }
     };
   }
+  /** "Google Gemini (cadangan: Groq, Mistral)" — urutan penyedia siap pakai dari ai.status */
+  function namaPenyedia(ai) {
+    var u = (ai && ai.urutan) || [];
+    if (!u.length) return 'penyedia AI';
+    return u[0].penyedia + (u.length > 1 ? ' (cadangan: ' + u.slice(1, 4).map(function (x) { return x.penyedia; }).join(', ') + ')' : '');
+  }
   function blokAi(ai) {
-    var nama = (PENYEDIA.filter(function (p) { return p[0] === ai.penyedia; })[0] || [0, 'AI'])[1];
+    var nama = namaPenyedia(ai);
     return '<div class="penuh ek-ai"><button class="btn btn-garis btn-kecil" type="button" id="ek-ai-buka"><span class="ms">auto_awesome</span>Rapikan dengan AI</button>' +
       '<div class="ek-ai-isi" id="ek-ai-isi" hidden><label class="label" for="ek-ai-teks">Catatan kasar</label>' +
       '<textarea id="ek-ai-teks" maxlength="2000" placeholder="mis. pagi cek dermaga baru tengah, 2 kapal sandar, penumpang ±80 orang, antrean tertib"></textarea>' +
@@ -167,7 +173,7 @@
         hasil.innerHTML = '<div class="ek-ai-hasil"><div><small>Kegiatan</small><p data-h="kegiatan"></p></div><div><small>Uraian / output</small><p data-h="output"></p></div>' +
           (d.indikator ? '<div><small>Saran indikator</small><p data-h="indikator"></p></div>' : '<div><small>Saran indikator</small><p>Tidak ada yang cocok — pilih sendiri bila perlu.</p></div>') +
           (d.catatan_ai ? '<div class="ek-ai-catatan"><span class="ms">info</span><span data-h="catatan_ai"></span></div>' : '') +
-          '<div class="ek-ai-aksi"><button class="btn btn-utama btn-kecil" type="button" id="ek-ai-pakai"><span class="ms">check</span>Pakai hasil ini</button><small>' + e(d.penyedia + ' · ' + d.model) + ' — periksa dulu, AI bisa keliru.</small></div></div>';
+          '<div class="ek-ai-aksi"><button class="btn btn-utama btn-kecil" type="button" id="ek-ai-pakai"><span class="ms">check</span>Pakai hasil ini</button><small>' + e(d.penyedia + ' · ' + d.model + (d.failover ? ' (' + d.failover + ')' : '')) + ' — periksa dulu, AI bisa keliru.</small></div></div>';
         $$('[data-h]', hasil).forEach(function (x) { x.textContent = d[x.getAttribute('data-h')] || ''; });
         $('#ek-ai-pakai', m.isi).onclick = function () {
           $('[name=kegiatan]', m.isi).value = d.kegiatan;
@@ -409,7 +415,7 @@
             A.sibuk(b, false);
             if (!r.ok) { w.innerHTML = '<div class="info-kotak merah" style="margin-top:14px"><span class="ms">error</span><span data-p></span></div>'; $('[data-p]', w).textContent = r.message; return; }
             hasil = r.data.teks;
-            w.innerHTML = '<div class="bidang" style="margin-top:14px"><label for="lp-teks">Draf (bisa diedit di sini) · ' + e(r.data.jumlah + ' catatan · ' + r.data.penyedia + ' · ' + r.data.model) + '</label><textarea id="lp-teks" style="min-height:360px;font-size:14px;line-height:1.6"></textarea>' +
+            w.innerHTML = '<div class="bidang" style="margin-top:14px"><label for="lp-teks">Draf (bisa diedit di sini) · ' + e(r.data.jumlah + ' catatan · ' + r.data.penyedia + ' · ' + r.data.model + (r.data.failover ? ' (' + r.data.failover + ')' : '')) + '</label><textarea id="lp-teks" style="min-height:360px;font-size:14px;line-height:1.6"></textarea>' +
               (r.data.terpotong ? '<span class="bantu" style="color:var(--merah)">Jawaban terpotong karena terlalu panjang. Persempit rentang tanggal lalu buat ulang.</span>' : '<span class="bantu">Pemakaian AI hari ini: ' + r.data.pakai + '/' + r.data.batas + '</span>') + '</div>' +
               '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn btn-garis btn-kecil" type="button" id="lp-salin"><span class="ms">content_copy</span>Salin</button><button class="btn btn-garis btn-kecil" type="button" id="lp-unduh"><span class="ms">download</span>Unduh .txt</button></div>';
             $('#lp-teks', w).value = hasil;
@@ -532,56 +538,61 @@
     };
 
     /* ---------------- 4. ASISTEN AI ---------------- */
+    function statusAi(ai) {
+      var u = ai.urutan || [];
+      return 'Pemakaian hari ini: <b>' + ai.pakai + '/' + ai.batas + '</b>' +
+        (ai.siap ? ' · <span style="color:var(--hijau)">siap dipakai</span> — ' + e(u.map(function (x) { return x.penyedia; }).join(' → ')) :
+          ai.aktif ? ' · <span style="color:var(--merah)">belum ada penyedia aktif yang punya kunci API</span>' : ' · nonaktif');
+    }
     var tabAi = function (ai) {
       if (!ai) { el.innerHTML = kepala() + (A.S.cache.skpGalat === 'setup' ? '' : A.kosong('error', 'Status asisten AI tidak bisa dimuat.')); pasangKepala(); return; }
       var b = A.bidang;
       el.innerHTML = kepala() +
-        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">tune</span>Pengaturan</h2><p>Pemakaian hari ini: <b>' + ai.pakai + '/' + ai.batas + '</b>' + (ai.siap ? ' · <span style="color:var(--hijau)">siap dipakai</span>' : ai.aktif ? ' · <span style="color:var(--merah)">kunci penyedia terpilih belum diisi</span>' : ' · nonaktif') + '</p></div></div>' +
+        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">tune</span>Pengaturan</h2><p id="ai-status">' + statusAi(ai) + '</p></div></div>' +
         '<form id="f-ai" novalidate><div class="grid-form">' +
-        b({ k: 'AI_AKTIF', label: 'Aktifkan asisten AI', tipe: 'saklar', nilai: ai.aktif, penuh: true, bantu: 'Tombol "Rapikan dengan AI" (formulir catatan) dan "Draf laporan" (Rekap SKP) muncul bila aktif dan kunci penyedia terpilih sudah diisi.' }) +
-        b({ k: 'AI_PENYEDIA', label: 'Penyedia', tipe: 'select', nilai: ai.penyedia, opsi: PENYEDIA.map(function (p) { return [p[0], p[1]]; }) }) +
-        b({ k: 'AI_MODEL', label: 'Model (opsional)', nilai: ai.model, maks: 80, placeholder: ai.bawaan[ai.penyedia], atribut: ' class="mono" autocomplete="off"', bantu: 'Kosongkan untuk model bawaan (<span id="ai-bawaan" class="mono">' + e(ai.bawaan[ai.penyedia]) + '</span>, per 24 Nov 2026). Bila penyedia mengganti nama model, isi nama barunya di sini.' }) +
-        b({ k: 'AI_BATAS_HARIAN', label: 'Batas pemakaian per hari', tipe: 'number', nilai: ai.batas, atribut: ' min="1" max="500"', bantu: 'Setiap tombol AI yang ditekan dihitung 1. Mencegah biaya tak terduga.' }) +
-        '</div><div class="ek-aksi-kanan"><button class="btn btn-garis" type="button" id="ai-tes"><span class="ms">network_check</span>Tes koneksi</button><button class="btn btn-utama" type="submit"><span class="ms">save</span>Simpan</button></div></form></section>' +
-        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">key</span>Kunci API</h2><p>Disimpan di Script Properties server — tidak di Sheets, tidak di browser. Yang tampil hanya versi samar. Cukup isi kunci penyedia yang Anda pakai.</p></div></div>' +
-        PENYEDIA.map(function (p) {
-          var k = ai.kunci[p[0]] || {};
-          return '<div class="ek-kunci" data-kunci="' + p[2] + '"><span class="ek-kunci-nama"><b>' + e(p[1]) + (ai.penyedia === p[0] ? ' <span class="lencana biru">dipakai</span>' : '') + '</b><small>' + (k.ada ? 'Tersimpan: <span class="mono">' + e(k.samar) + '</span>' : 'Belum diisi') + '</small></span>' +
-            '<input type="password" class="input mono" autocomplete="off" spellcheck="false" placeholder="Tempel kunci API baru" aria-label="Kunci API ' + e(p[1]) + '">' +
-            '<span style="display:flex;gap:6px"><button class="btn btn-utama btn-kecil" type="button" data-simpan>Simpan</button>' + (k.ada ? '<button class="btn btn-teks btn-kecil" type="button" data-hapus style="color:var(--merah)">Hapus</button>' : '') + '</span></div>';
-        }).join('') + '</section>' +
-        '<div class="info-kotak"><span class="ms">privacy_tip</span><span><b>Yang dikirim ke penyedia AI:</b> teks catatan kasar yang Anda ketik + daftar indikator SKP (Rapikan), atau kegiatan & uraian catatan pada rentang laporan (Draf laporan). Email, tautan, NIP, NIK, dan nomor telepon disamarkan otomatis; tautan bukti dan catatan pribadi tidak pernah dikirim. AI tidak pernah membuat atau menyimpan catatan sendiri. Biaya dihitung penyedia per pemakaian. Pastikan pemakaian AI untuk data kedinasan sesuai kebijakan instansi Anda.</span></div>';
+        b({ k: 'AI_AKTIF', label: 'Aktifkan asisten AI', tipe: 'saklar', nilai: ai.aktif, penuh: true, bantu: 'Tombol "Rapikan dengan AI" (formulir catatan) dan "Draf laporan" (Rekap SKP) muncul bila aktif dan minimal satu penyedia di bawah sudah punya kunci API.' }) +
+        b({ k: 'AI_BATAS_HARIAN', label: 'Batas pemakaian per hari', tipe: 'number', nilai: ai.batas, atribut: ' min="1" max="500"', bantu: 'Setiap tombol AI yang ditekan dihitung 1 (failover ke penyedia cadangan tidak dihitung lagi). Tombol Uji per penyedia tidak dihitung.' }) +
+        '</div><div class="ek-aksi-kanan"><button class="btn btn-garis" type="button" id="ai-tes" title="Kirim 1 permintaan kecil lewat urutan failover (dihitung 1 pemakaian)"><span class="ms">network_check</span>Uji urutan</button><button class="btn btn-utama" type="submit"><span class="ms">save</span>Simpan</button></div></form></section>' +
+        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">hub</span>Penyedia AI &amp; model</h2><p>Penyedia teratas yang aktif dan punya kunci dipakai lebih dulu; bila gagal atau kuotanya habis, otomatis pindah ke berikutnya. Cukup isi kunci penyedia yang Anda pakai.</p></div></div>' +
+        (ai.adaTabel === false ? '<div class="info-kotak kuning"><span class="ms">build</span><span>Sheet <b>Pengaturan_AI</b> belum ada. Jalankan <b>setupAppEnvironment</b> sekali lagi di editor Apps Script, lalu buka tab ini lagi.</span></div>' : '<div id="ai-penyedia"></div>') + '</section>' +
+        '<div class="info-kotak"><span class="ms">privacy_tip</span><span><b>Yang dikirim ke penyedia AI:</b> teks catatan kasar yang Anda ketik + daftar indikator SKP (Rapikan), atau kegiatan & uraian catatan pada rentang laporan (Draf laporan). Email, tautan, NIP, NIK, dan nomor telepon disamarkan otomatis; tautan bukti dan catatan pribadi tidak pernah dikirim. AI tidak pernah membuat atau menyimpan catatan sendiri. Paket gratis sebagian penyedia dapat memakai data untuk melatih model — cek kebijakan datanya.</span></div>';
       pasangKepala();
       var fm = $('#f-ai', el);
-      fm.elements.AI_PENYEDIA.onchange = function () { var d = ai.bawaan[this.value] || ''; fm.elements.AI_MODEL.placeholder = d; $('#ai-bawaan', el).textContent = d; };
+      var segarStatus = function () { return muatAi(true).then(function (x) { var p = $('#ai-status', el); if (x && p && aktif('ai')) p.innerHTML = statusAi(x); return x; }); };
       fm.addEventListener('submit', function (ev) {
         ev.preventDefault();
         var v = A.ambil(fm), btn = $('button[type=submit]', fm);
         A.sibuk(btn, true, 'Menyimpan…');
-        api('pengaturan.simpan', { nilai: { AI_AKTIF: v.AI_AKTIF ? 'YA' : 'TIDAK', AI_PENYEDIA: v.AI_PENYEDIA, AI_MODEL: String(v.AI_MODEL || '').trim(), AI_BATAS_HARIAN: String(v.AI_BATAS_HARIAN || '').trim() } }).then(function (r) {
+        api('pengaturan.simpan', { nilai: { AI_AKTIF: v.AI_AKTIF ? 'YA' : 'TIDAK', AI_BATAS_HARIAN: String(v.AI_BATAS_HARIAN || '').trim() } }).then(function (r) {
           A.sibuk(btn, false);
           if (!r.ok) { A.tandaiGalat(fm, r.data && r.data.galat); return toast(r.message, 'galat'); }
           if (A.S.cache.pengaturan) Object.assign(A.S.cache.pengaturan.nilai, r.data || {});
-          toast(r.message); muatAi(true).then(function (x) { if (aktif('ai')) tabAi(x); });
+          toast(r.message); segarStatus();
         });
       });
       $('#ai-tes', el).onclick = function () {
         var btn = this; A.sibuk(btn, true, 'Menguji…');
-        api('ai.tes', {}, { timeout: 90000 }).then(function (r) { A.sibuk(btn, false); toast(r.message, r.ok ? '' : 'galat'); muatAi(true).then(function (x) { if (aktif('ai')) tabAi(x); }); });
+        api('ai.tes', {}, { timeout: 90000 }).then(function (r) { A.sibuk(btn, false); toast(r.message, r.ok ? '' : 'galat'); segarStatus(); });
       };
-      $$('.ek-kunci', el).forEach(function (w) {
-        var k = w.getAttribute('data-kunci'), inp = $('input', w);
-        $('[data-simpan]', w).onclick = function () {
-          var btn = this, nilai = inp.value.trim();
-          if (!nilai) return toast('Tempel kunci API dulu.', 'galat');
-          A.sibuk(btn, true);
-          api('rahasia.simpan', { kunci: k, nilai: nilai }).then(function (r) { A.sibuk(btn, false); inp.value = ''; toast(r.ok ? 'Kunci tersimpan.' : r.message, r.ok ? '' : 'galat'); if (r.ok) muatAi(true).then(function (x) { if (aktif('ai')) tabAi(x); }); });
-        };
-        if ($('[data-hapus]', w)) $('[data-hapus]', w).onclick = function () {
-          A.konfirmasi('Hapus kunci API?', 'Asisten AI tidak bisa memakai penyedia ini sampai kunci baru diisi.', 'Hapus', true).then(function (ya) {
-            if (ya) api('rahasia.simpan', { kunci: k, nilai: '__HAPUS__' }).then(function (r) { toast(r.ok ? 'Kunci dihapus.' : r.message, r.ok ? '' : 'galat'); muatAi(true).then(function (x) { if (aktif('ai')) tabAi(x); }); });
-          });
-        };
+      var wadah = $('#ai-penyedia', el);
+      if (!wadah) return;
+      if (!window.AiSetup) { wadah.innerHTML = A.kosong('error', 'Komponen Penyedia AI (assets/ai-setup.js) belum termuat. Muat ulang halaman (Ctrl+F5).'); return; }
+      var teks = function (html) { var d = document.createElement('div'); d.innerHTML = String(html || ''); return d.textContent; };
+      var ms = function (n) { return '<span class="ms">' + n + '</span>'; };
+      window.AiSetup.pasang(wadah, {
+        // amplop aplikasi {ok} → amplop komponen {success}. Pemanggilan ke API penyedia diberi waktu lebih panjang.
+        api: function (aksi, data) {
+          return api(aksi, data, { timeout: aksi === 'ai.uji' || aksi === 'ai.model' ? 90000 : 45000 })
+            .then(function (r) { return { success: !!(r && r.ok), data: r && r.data, message: (r && r.message) || '' }; });
+        },
+        toast: function (pesan, jenis) { toast(pesan, jenis === 'bad' ? 'galat' : jenis === 'warn' ? 'info' : ''); },
+        konfirmasi: function (html, op) { op = op || {}; return A.konfirmasi(op.judul || 'Konfirmasi', teks(html), op.ok || 'Ya, lanjutkan', !!op.bahaya); },
+        panel: function (x) { var d = A.laci({ judul: x.judul, isi: x.isi, kaki: x.kaki }); d.el.classList.add('ais-vars'); return { el: d.el, tutup: d.tutup }; },
+        ikon: function (n) {
+          return { naik: ms('arrow_upward'), turun: ms('arrow_downward'), uji: ms('network_check'), ubah: ms('edit'), hapus: ms('delete'),
+            tambah: ms('add'), muat: ms('refresh'), tautan: ms('open_in_new'), info: ms('info') }[n] || '';
+        },
+        saatBerubah: function () { segarStatus(); }
       });
     };
 

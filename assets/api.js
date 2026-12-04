@@ -25,13 +25,13 @@
   var BACA = {};      // boleh digabung dalam 'batch' & diulang otomatis (sama dengan BOLEH_BATCH di server)
   ('adm.beranda profil.get konten.list pesan.list pengaturan.get keamanan.info klien.list tagihan.list tagihan.menunggu notif.config ' +
    'wa.blastDaftar crm.stats crm.list sistem.status auth.me testimoni.masuk skp.list ai.status auth.gerbang konten.detail ekin.rekap ' +
-   'stat.laporan notif.antrean tagihan.riwayat crm.detail').split(' ').forEach(function (a) { BACA[a] = 1; });
+   'stat.laporan notif.antrean tagihan.riwayat crm.detail ai.list ai.katalog').split(' ').forEach(function (a) { BACA[a] = 1; });
   // jawaban yang disimpan di browser. 2 = data hanya berubah lewat dashboard ini → boleh ditampilkan basi sambil disegarkan
   var SIMPAN = { 'adm.beranda': 1, 'pesan.list': 1, 'testimoni.masuk': 1, 'klien.list': 1, 'tagihan.list': 1, 'tagihan.menunggu': 1,
     'tagihan.riwayat': 1, 'crm.stats': 1, 'crm.list': 1, 'crm.detail': 1, 'ekin.rekap': 1, 'stat.laporan': 1,
     'profil.get': 2, 'konten.list': 2, 'konten.detail': 2, 'pengaturan.get': 2, 'skp.list': 2 };
   // aksi yang tidak mengubah data (tidak membuat cache wajib diambil ulang)
-  var NETRAL = { batch: 1, 'pub.track': 1, 'pub.drain': 1, 'pub.content': 1, 'pub.artikel': 1, 'pub.testiInfo': 1, 'ai.bantu': 1, 'ai.tes': 1,
+  var NETRAL = { batch: 1, 'pub.track': 1, 'pub.drain': 1, 'pub.content': 1, 'pub.artikel': 1, 'pub.testiInfo': 1, 'ai.bantu': 1, 'ai.tes': 1, 'ai.model': 1, 'ai.uji': 1,
     'wa.perangkat': 1, 'wa.tes': 1, 'email.tes': 1, 'wa.validasi': 1, 'wa.sasaran': 1, 'sertifikat.pdf': 1, 'tagihan.kwitansi': 1, 'tagihan.calon': 1,
     'reminder.pratinjau': 1, 'crm.ekspor': 1, 'migrasi.pindai': 1, 'klien.tagihanSaya': 1, 'klien.kwitansi': 1, 'kwitansi.verify': 1 };
   var TOLAK_BATCH = {};                 // server lama menolak aksi ini di batch → kirim sendiri
@@ -393,7 +393,7 @@
   }
 
   window.API = { post: post, get: get, beacon: beacon, swr: swr, devId: devId, perangkat: perangkat, siap: siap,
-    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '2.0.0',
+    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '2.1.0',
     esc: esc, urlAman: urlAman, rupiah: rupiah, tgl: tgl, relatif: relatif, muatSkrip: muatSkrip, LIB: LIB,
     kompresGambar: kompresGambar, simpan: simpan, baca: baca, hapus: hapus, BULAN_PANJANG: BULAN_PANJANG,
     HARI: HARI, ymd: ymd, hariIniYmd: hariIniYmd, geserTgl: geserTgl, selisihHari: selisihHari, tglHari: tglHari,
