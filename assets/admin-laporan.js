@@ -306,12 +306,13 @@
       if (!r.ok) { el.innerHTML = A.kosong('error', r.message); return; }
       var d = r.data, baris = function (ik, l, v) { return '<div class="status-baris"><span><span class="ms">' + ik + '</span>' + e(l) + '</span><span>' + v + '</span></div>'; };
       var ya = function (b) { return b ? '<span class="lencana hijau">Ada</span>' : '<span class="lencana merah">Kosong</span>'; };
-      el.innerHTML = '<div class="kepala-hal"><div><h1>Status Sistem</h1><p>Kesehatan backend Apps Script, trigger, kuota, dan Script Properties (hanya ada/tidak — nilai rahasia tidak pernah ditampilkan).</p></div><div class="aksi"><a class="btn btn-garis" href="' + e(API.urlAman(d.spreadsheetUrl)) + '" target="_blank" rel="noopener"><span class="ms">table_chart</span>Buka Spreadsheet</a><button class="btn btn-utama" type="button" id="b-antre"><span class="ms">send</span>Proses Antrean Notifikasi</button></div></div>' +
+      el.innerHTML = '<div class="kepala-hal"><div><h1>Status Sistem</h1><p>Kesehatan backend Apps Script, trigger, kuota, dan Script Properties (hanya ada/tidak — nilai rahasia tidak pernah ditampilkan).</p></div><div class="aksi"><a class="btn btn-garis" href="' + e(API.urlAman(d.spreadsheetUrl)) + '" target="_blank" rel="noopener"><span class="ms">table_chart</span>Buka Spreadsheet</a><button class="btn btn-garis" type="button" id="b-segar-data" title="Pakai setelah Anda mengedit isi Google Sheets langsung"><span class="ms">sync</span>Baca Ulang dari Sheets</button><button class="btn btn-utama" type="button" id="b-antre"><span class="ms">send</span>Proses Antrean Notifikasi</button></div></div>' +
         (d.sheetHilang.length ? '<div class="info-kotak merah" style="margin-bottom:16px"><span class="ms">error</span><span>Sheet hilang: ' + e(d.sheetHilang.join(', ')) + '. Jalankan <code>setupAppEnvironment()</code> di editor Apps Script.</span></div>' : '') +
         (!d.triggerAktif ? '<div class="info-kotak kuning" style="margin-bottom:16px"><span class="ms">warning</span><span>Trigger <code>tikMenit</code> belum aktif: pengingat otomatis, arsip statistik, dan pengiriman cadangan tidak berjalan. Jalankan <code>nyalakanKeepWarm()</code> di editor.</span></div>' : '') +
         '<div class="grid-2 sama"><section class="panel"><div class="panel-kepala"><div><h2><span class="ms">dns</span>Backend</h2></div></div>' +
         baris('tag', 'Versi aplikasi', '<b>' + e(d.versi) + '</b> · skema ' + e(d.skemaVersi)) + baris('schedule', 'Waktu server', e(d.waktuServer) + ' (' + e(d.zonaWaktu) + ')') +
         baris('timer', 'Trigger tikMenit (5 menit)', d.triggerAktif ? '<span class="lencana hijau">Aktif</span>' : '<span class="lencana merah">Mati</span>') +
+        (d.pemicuSheetAktif === undefined ? '' : baris('sync', 'Pemicu edit manual Google Sheets', d.pemicuSheetAktif ? '<span class="lencana hijau">Aktif</span>' : '<span class="lencana kuning">Belum — jalankan setupAppEnvironment</span>')) +
         baris('mail', 'Sisa kuota email hari ini', d.kuotaEmail < 0 ? '–' : '<b>' + d.kuotaEmail + '</b>') +
         baris('local_fire_department', 'Pemanasan cache terakhir', d.warmTerakhir ? e(API.relatif(d.warmTerakhir.at)) : '–') +
         baris('inventory_2', 'Arsip statistik terakhir', e(d.arsipStatistikTerakhir)) +
@@ -321,6 +322,16 @@
         Object.keys(d.properti).map(function (k) { return baris(/SECRET|HASH|TOKEN|KEY/.test(k) ? 'lock' : 'settings', k, ya(d.properti[k])); }).join('') + '</section></div>' +
         '<section class="panel" style="margin-top:20px"><div class="panel-kepala"><div><h2><span class="ms">table_rows</span>Isi Database</h2><p>Jumlah baris data per sheet.</p></div></div><div class="tabel-wadah"><table class="tabel"><thead><tr><th>Sheet</th><th style="text-align:right">Baris</th></tr></thead><tbody>' +
         Object.keys(d.sheet).map(function (k) { return '<tr><td>' + e(k) + '</td><td style="text-align:right" class="mono">' + A.angka(d.sheet[k]) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+      // v1.14: cache data di server & browser dibuang → semua menu membaca ulang Google Sheets
+      $('#b-segar-data').onclick = function () {
+        var b = this; A.sibuk(b, true);
+        api('sistem.segarkanData').then(function (x) {
+          A.sibuk(b, false);
+          if (!x.ok) return toast(/tidak dikenal/i.test(x.message || '') ? 'Backend Apps Script belum versi 1.9. Perbarui berkas backend lalu buat deployment versi baru.' : x.message, 'galat');
+          Object.keys(A.S.cache).forEach(function (k) { delete A.S.cache[k]; });
+          toast(x.message);
+        });
+      };
       $('#b-antre').onclick = function () { var b = this; A.sibuk(b, true); api('notif.prosesSekarang').then(function (x) { A.sibuk(b, false); toast(x.ok ? (x.data.info + ': ' + x.data.terkirim + ' terkirim, ' + x.data.gagal + ' gagal') : x.message, x.ok ? '' : 'galat'); }); };
     });
   } };
