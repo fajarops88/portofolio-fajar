@@ -592,6 +592,6 @@
       if (param && param[0] === 'baru') formKinerja({}, false, gambar);
     }).catch(function (x) { R.galatModul(el, x); });
   } };
-  /** v1.14 (gas-scale-turbo2): data menu ini diambil lebih dulu saat browser senggang / kursor mendekat → 1 panggilan gabungan */
+  /** v2.0.0 (gas-scale-turbo2): data menu ini diambil lebih dulu saat browser senggang / kursor mendekat → 1 panggilan gabungan */
   A.MODUL.kinerja.pramuat = function () { return Promise.all([R.daftar('Kinerja'), muatSkp(), muatAi(), muatPengaturan()]); };
 })();

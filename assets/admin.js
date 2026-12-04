@@ -2,7 +2,7 @@
  * admin.js — inti dashboard admin: gerbang alamat rahasia, login Google (GIS), sesi 2 jam,
  * router hash, komponen UI (toast, modal, konfirmasi), modul Beranda, Profil, CRUD Konten, Pesan Masuk.
  * Semua isi dari server ditampilkan lewat esc() — tidak ada innerHTML dari data mentah.
- * v1.14 (gas-scale-turbo2): F5 tanpa menunggu (gerbang & sesi diperiksa di latar, data dari tab ini),
+ * v2.0.0 (gas-scale-turbo2): F5 tanpa menunggu (gerbang & sesi diperiksa di latar, data dari tab ini),
  * login → beranda 1 panggilan, kerangka abu-abu hanya bila memuat > 90 ms, data menu diambil saat kursor/jari
  * mendekat, pemanasan saat browser senggang, simpan → daftar terbarui 1 panggilan (opsi.sesudah).
  */
@@ -255,7 +255,7 @@
   function kredensialGoogle(resp) {
     tampilMasuk('verifikasi');
     if (API.bersihkan) API.bersihkan();
-    // v1.14: data Beranda ikut dibaca server di eksekusi yang sama → login sampai Beranda tampil = 1 panggilan
+    // v2.0.0: data Beranda ikut dibaca server di eksekusi yang sama → login sampai Beranda tampil = 1 panggilan
     API.post('auth.google', { k: S.kunci, credential: resp.credential, urlSitus: location.origin + location.pathname }, { sesudah: SESUDAH_MASUK }).then(function (r) {
       if (r.ok) return terimaSesi(r.data);
       if (r.code === 'GATE') return keluarGerbang();
@@ -271,7 +271,7 @@
 
   var SESUDAH_MASUK = [['adm.beranda', {}]];
   function simpanInfo() { try { sessionStorage.setItem('adm_i', JSON.stringify(S.info || {})); } catch (x) {} }
-  /** v1.14: gerbang + sesi diperiksa tanpa membuat pengguna menunggu (ikut 1 panggilan dengan data halaman pertama) */
+  /** v2.0.0: gerbang + sesi diperiksa tanpa membuat pengguna menunggu (ikut 1 panggilan dengan data halaman pertama) */
   function periksaLatar() {
     api('auth.gerbang', { k: S.kunci, dev: API.devId() }).then(function (r) {
       if (r.ok) { S.info = r.data || S.info; simpanInfo(); return; }
@@ -284,7 +284,7 @@
     if (!S.kunci) return keluarGerbang();
     var t = null, info = null;
     try { t = JSON.parse(sessionStorage.getItem('adm_t') || 'null'); info = JSON.parse(sessionStorage.getItem('adm_i') || 'null'); } catch (x) {}
-    // v1.14: muat ulang (F5) dengan sesi yang masih berlaku → dashboard langsung tampil dari data tab ini
+    // v2.0.0: muat ulang (F5) dengan sesi yang masih berlaku → dashboard langsung tampil dari data tab ini
     if (t && info && t.exp > Date.now() + 60000 && API.pulihkan) {
       S.info = info; S.token = t.token; S.exp = t.exp; S.me = t.me;
       API.pulihkan();
@@ -317,7 +317,7 @@
     renderNav();
     clearInterval(S.timer); perbaruiTimer(); S.timer = setInterval(perbaruiTimer, 30000);
     if (!location.hash || location.hash.indexOf('#/') !== 0) location.hash = '#/beranda'; else rute();
-    // v1.14: pemanasan SETELAH halaman pertama tampil (saat browser senggang); semua bacaan digabung jadi 1 panggilan
+    // v2.0.0: pemanasan SETELAH halaman pertama tampil (saat browser senggang); semua bacaan digabung jadi 1 panggilan
     var panas = function () { if (S.token) pemanasan(); };
     if (window.requestIdleCallback) requestIdleCallback(panas, { timeout: 2500 }); else setTimeout(panas, 1200);
     if (me.darurat) toast('Anda masuk dengan akses darurat. Ganti sandinya & isi Google Client ID di Pengaturan → Keamanan.', 'info');
@@ -334,7 +334,7 @@
     pramuat('pesan'); pramuat('kinerja');
     if (S.rute !== 'beranda') pramuat('beranda');
   }
-  /* ---------- v1.14: ambil data menu lebih dulu (saat senggang / saat kursor atau jari mendekat) ---------- */
+  /* ---------- v2.0.0: ambil data menu lebih dulu (saat senggang / saat kursor atau jari mendekat) ---------- */
   function filterPesanAwal() { return { status: '', cari: '', halaman: 1, per: 10, dari: '', sampai: '' }; }
   var PRAMUAT = {
     beranda: function () { return api('adm.beranda'); },
@@ -405,7 +405,7 @@
     $('#remah-judul').textContent = MODUL[id].judul;
     document.title = MODUL[id].judul + ' · Dashboard Admin';
     var isi = $('#isi'), seq = S.seq = (S.seq || 0) + 1, terisi = false;
-    // v1.14: isi lama diredupkan; kerangka abu-abu HANYA bila modul belum menggambar dalam 90 ms (data dari cache tampil tanpa kedip)
+    // v2.0.0: isi lama diredupkan; kerangka abu-abu HANYA bila modul belum menggambar dalam 90 ms (data dari cache tampil tanpa kedip)
     var mo = window.MutationObserver ? new MutationObserver(function () { terisi = true; isi.classList.remove('pindah'); mo.disconnect(); }) : null;
     if (mo) { mo.observe(isi, { childList: true }); isi.classList.add('pindah'); }
     setTimeout(function () {
@@ -472,7 +472,7 @@
         options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, interaction: { intersect: false, mode: 'index' }, scales: { y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#EEF1F6' } }, x: { grid: { display: false }, ticks: { maxTicksLimit: 7 } } } } });
     };
     var muat = function (segar) {
-      api('adm.beranda', segar ? { _fresh: true } : {}, { segar: function (r) {           // v1.14: data baru di latar → gambar ulang tanpa kedip
+      api('adm.beranda', segar ? { _fresh: true } : {}, { segar: function (r) {           // v2.0.0: data baru di latar → gambar ulang tanpa kedip
         if (S.rute === 'beranda' && r.ok && !$('.modal-latar,.laci-kanan')) { S.cache.beranda = r.data; hancurkanGrafik(); gambar(r.data); }
       } }).then(function (r) {
         if (S.rute !== 'beranda') return;
@@ -973,7 +973,7 @@
    * ===================================================================== */
   MODUL.pesan = { judul: 'Pesan Masuk', ikon: 'mail', render: function (el, param) {
     var f = filterPesanAwal(), pilih = {};
-    // v1.14: simpan → daftar (dan angka di Beranda) terbarui dalam 1 panggilan
+    // v2.0.0: simpan → daftar (dan angka di Beranda) terbarui dalam 1 panggilan
     var sesudahPesan = function () { return [['pesan.list', f], ['adm.beranda', {}]]; };
     var muat = function (paksa) {
       var jejak = JSON.stringify(f);

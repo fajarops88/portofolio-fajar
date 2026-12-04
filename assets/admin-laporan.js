@@ -322,12 +322,12 @@
         Object.keys(d.properti).map(function (k) { return baris(/SECRET|HASH|TOKEN|KEY/.test(k) ? 'lock' : 'settings', k, ya(d.properti[k])); }).join('') + '</section></div>' +
         '<section class="panel" style="margin-top:20px"><div class="panel-kepala"><div><h2><span class="ms">table_rows</span>Isi Database</h2><p>Jumlah baris data per sheet.</p></div></div><div class="tabel-wadah"><table class="tabel"><thead><tr><th>Sheet</th><th style="text-align:right">Baris</th></tr></thead><tbody>' +
         Object.keys(d.sheet).map(function (k) { return '<tr><td>' + e(k) + '</td><td style="text-align:right" class="mono">' + A.angka(d.sheet[k]) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
-      // v1.14: cache data di server & browser dibuang → semua menu membaca ulang Google Sheets
+      // v2.0.0: cache data di server & browser dibuang → semua menu membaca ulang Google Sheets
       $('#b-segar-data').onclick = function () {
         var b = this; A.sibuk(b, true);
         api('sistem.segarkanData').then(function (x) {
           A.sibuk(b, false);
-          if (!x.ok) return toast(/tidak dikenal/i.test(x.message || '') ? 'Backend Apps Script belum versi 1.9. Perbarui berkas backend lalu buat deployment versi baru.' : x.message, 'galat');
+          if (!x.ok) return toast(/tidak dikenal/i.test(x.message || '') ? 'Backend Apps Script belum versi 2.0.0. Perbarui berkas backend lalu buat deployment versi baru.' : x.message, 'galat');
           Object.keys(A.S.cache).forEach(function (k) { delete A.S.cache[k]; });
           toast(x.message);
         });

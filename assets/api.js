@@ -4,7 +4,7 @@
  * - permintaan baca yang identik digabung (dedupe in-flight)
  * - bila respons membawa nq > 0, antrean notifikasi dikosongkan lewat pub.drain (sekali, ditunda 1,2 dtk)
  * - swr(): tampilkan data tersimpan dulu, lalu perbarui dari server (stale-while-revalidate)
- * v1.14 (gas-scale-turbo2) — khusus panggilan ber-token (dashboard admin):
+ * v2.0.0 (gas-scale-turbo2) — khusus panggilan ber-token (dashboard admin):
  * - PENGGABUNG: aksi BACA yang dipanggil pada tik yang sama dikirim sebagai 1 'batch' (maks. 10)
  * - ULANG OTOMATIS: aksi BACA diulang 2× bila jaringan putus / batas waktu / server SIBUK. Aksi TULIS tidak pernah diulang.
  * - CACHE BACA: jawaban disimpan di memori tab (+ sessionStorage, hilang saat tab ditutup / keluar)
@@ -21,7 +21,7 @@
   var inflight = {};
   var drainTimer = null;
 
-  /* ---------- v1.14: daftar aksi ---------- */
+  /* ---------- v2.0.0: daftar aksi ---------- */
   var BACA = {};      // boleh digabung dalam 'batch' & diulang otomatis (sama dengan BOLEH_BATCH di server)
   ('adm.beranda profil.get konten.list pesan.list pengaturan.get keamanan.info klien.list tagihan.list tagihan.menunggu notif.config ' +
    'wa.blastDaftar crm.stats crm.list sistem.status auth.me testimoni.masuk skp.list ai.status auth.gerbang konten.detail ekin.rekap ' +
@@ -240,7 +240,7 @@
       return fetch(URL_API + (q ? '?' + q : ''), { method: 'GET', redirect: 'follow' })
         .then(function (r) { return r.json(); })
         .catch(function () { return { ok: false, code: 'JARINGAN', message: 'Tidak dapat terhubung ke server.' }; })
-        .then(function (j) { return j && !j.ok && j.code === 'JARINGAN' && coba < ULANG.length ? jeda(ULANG[coba]).then(function () { return ambil(coba + 1); }) : j; });   // v1.14
+        .then(function (j) { return j && !j.ok && j.code === 'JARINGAN' && coba < ULANG.length ? jeda(ULANG[coba]).then(function () { return ambil(coba + 1); }) : j; });   // v2.0.0
     };
     // v1.11: permintaan yang sudah dimulai lebih awal di <head> (index.html) dipakai sekali; gagal → ambil biasa
     var awal = window.__AWAL && window.__AWAL[kunci];
@@ -393,7 +393,7 @@
   }
 
   window.API = { post: post, get: get, beacon: beacon, swr: swr, devId: devId, perangkat: perangkat, siap: siap,
-    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '1.14.0',
+    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '2.0.0',
     esc: esc, urlAman: urlAman, rupiah: rupiah, tgl: tgl, relatif: relatif, muatSkrip: muatSkrip, LIB: LIB,
     kompresGambar: kompresGambar, simpan: simpan, baca: baca, hapus: hapus, BULAN_PANJANG: BULAN_PANJANG,
     HARI: HARI, ymd: ymd, hariIniYmd: hariIniYmd, geserTgl: geserTgl, selisihHari: selisihHari, tglHari: tglHari,
