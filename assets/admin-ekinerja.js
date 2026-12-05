@@ -1,10 +1,12 @@
 /*
- * admin-ekinerja.js — modul KINERJA HARIAN (v2.1.0):
+ * admin-ekinerja.js — modul KINERJA HARIAN (v2.2.0):
  *   1. Catatan Harian  — catatan kegiatan + kaitan ke SKP (e-Kinerja pribadi), bukti & catatan pribadi
  *   2. Rekap SKP       — realisasi per indikator, per bulan, hari kerja kosong, catatan yang perlu dilengkapi
  *   3. Kelola SKP      — SKP → RHK → indikator; Salin untuk SKP baru (SK baru, Plt. baru, tahun baru)
  *   4. Asisten AI      — rapikan kalimat & draf laporan (tidak pernah menyimpan sendiri). v2.1.0: banyak penyedia
  *                        (Gemini, Groq, OpenRouter, Mistral, Claude, Grok, …) + failover + pilih model (assets/ai-setup.js)
+ *   5. Dokumen Dinas   — v2.2.0: nota dinas, notula, laporan, narasi capaian dari catatan & SKP (assets/admin-dokumen.js).
+ *                        Tombol "Buat dokumen" di Catatan Harian (per catatan & sesuai saringan) dan di Rekap SKP.
  * Situs publik tetap hanya menerima tanggal, kegiatan, uraian, dan foto dari catatan yang diaktifkan.
  * SKP, kaitan, bukti, dan catatan pribadi hanya ada di dashboard ini.
  * Memakai bantuan bersama dari admin-rekam.js (A.rekam). Semua isi server ditampilkan lewat esc().
@@ -14,7 +16,7 @@
   var A = window.ADM, $ = A.$, $$ = A.$$, e = A.e, api = A.api, toast = A.toast, R = A.rekam;
   var STATUS = ['Selesai', 'Berjalan', 'Tertunda'], WARNA_STATUS = { Selesai: 'hijau', Berjalan: 'biru', Tertunda: 'oranye' };
   var ASPEK = ['Kuantitas', 'Kualitas', 'Waktu', 'Biaya'];
-  var TAB = [['catatan', 'Catatan Harian', 'edit_note'], ['rekap', 'Rekap SKP', 'monitoring'], ['skp', 'Kelola SKP', 'assignment'], ['ai', 'Asisten AI', 'auto_awesome']];
+  var TAB = [['catatan', 'Catatan Harian', 'edit_note'], ['rekap', 'Rekap SKP', 'monitoring'], ['skp', 'Kelola SKP', 'assignment'], ['ai', 'Asisten AI', 'auto_awesome'], ['dokumen', 'Dokumen Dinas', 'edit_document']];
   var KEG_BAWAAN = ['Monitoring Pengoperasian Pelabuhan', 'Pengawasan Lapangan', 'Penyusunan Laporan Pengawasan', 'Rapat Koordinasi', 'Rapat Undangan', 'Penyusunan Dokumen', 'Pelayanan', 'Pengembangan Aplikasi'];
 
   /* =====================================================================
@@ -236,7 +238,7 @@
     var aktif = function (t) { return gen === GENERASI && A.S.rute === 'kinerja' && (!t || st.tab === t); };
     var bukaTab = function (t) { st.tab = t; history.replaceState(null, '', '#/kinerja' + (t === 'catatan' ? '' : '/' + t)); gambar(); };
     var kepala = function () {
-      var tombol = st.tab === 'catatan' ? '<button class="btn btn-garis" type="button" id="b-ekspor"><span class="ms">download</span>Ekspor Excel</button><button class="btn btn-utama" type="button" id="b-tambah"><span class="ms">add</span>Catat kinerja</button>'
+      var tombol = st.tab === 'catatan' ? '<button class="btn btn-garis" type="button" id="b-ekspor"><span class="ms">download</span>Ekspor Excel</button><button class="btn btn-garis" type="button" id="b-dok" title="Buat dokumen dinas dari catatan sesuai saringan bulan & SKP"><span class="ms">edit_document</span>Buat dokumen</button><button class="btn btn-utama" type="button" id="b-tambah"><span class="ms">add</span>Catat kinerja</button>'
         : st.tab === 'skp' ? '<button class="btn btn-utama" type="button" id="b-tambah-skp"><span class="ms">add</span>Tambah SKP</button>'
         : st.tab === 'rekap' ? '<button class="btn btn-utama" type="button" id="b-tambah"><span class="ms">add</span>Catat kinerja</button>' : '';
       return R.kepala('Kinerja Harian', 'Catatan harian pribadi yang terhubung ke SKP (e-Kinerja). Situs publik hanya menampilkan tanggal, kegiatan, uraian, dan foto dari catatan yang Anda aktifkan.', tombol, 'about') +
@@ -246,11 +248,18 @@
     var pasangKepala = function () {
       $$('[data-tabk]', el).forEach(function (b) { b.onclick = function () { bukaTab(b.getAttribute('data-tabk')); }; });
       if ($('#b-tambah', el)) $('#b-tambah', el).onclick = function () { formKinerja({}, false, gambar); };
+      if ($('#b-dok', el)) $('#b-dok', el).onclick = function () {
+        // v2.2.0: buka Dokumen Dinas dengan rentang & SKP sesuai saringan Catatan Harian
+        var f = st.f, b = f.bulan, akhir = b ? b + '-' + ('0' + new Date(+b.slice(0, 4), +b.slice(5, 7), 0).getDate()).slice(-2) : '';
+        st.dokAwal = { dari: b ? b + '-01' : '', sampai: akhir, skp_id: f.skp && f.skp !== '_tanpa' ? f.skp : '' };
+        bukaTab('dokumen');
+      };
     };
     var gambar = function () {
       if (st.tab === 'catatan') tabCatatan();
       else if (st.tab === 'rekap') tabRekap();
       else if (st.tab === 'skp') muatSkp(A.S.cache.skpKotor).then(tabSkp);
+      else if (st.tab === 'dokumen') tabDokumen();
       else muatAi(true).then(function (x) { if (aktif('ai')) tabAi(x); });
     };
 
@@ -309,6 +318,8 @@
           formKinerja({ kegiatan: r.kegiatan, output: r.output, tampil: r.tampil, kaitan_skp: tulisKaitan(parseKaitan(r.kaitan_skp).filter(function (q) { return ok.indexOf(q.skp) > -1; })) }, true, tabCatatan);
         } });
       $('#daftar', el) && $('#daftar', el).addEventListener('click', function (ev) {
+        var d = ev.target.closest('[data-dok]');
+        if (d) { st.dokAwal = { catatan_ids: [d.closest('.item').dataset.id] }; return bukaTab('dokumen'); }   // v2.2.0
         var b = ev.target.closest('[data-teks]'); if (!b) return;
         var r = semua.filter(function (z) { return z.id === b.closest('.item').dataset.id; })[0];
         if (r) salinTeks(teksEkinerja(r), 'Teks disalin. Tempel ke e-Kinerja BKN.');
@@ -323,7 +334,7 @@
       return '<div class="item' + (r.tampil !== 'Ya' ? ' tersembunyi' : '') + '" data-id="' + e(r.id) + '"><span class="gambar" style="width:56px;height:56px">' + (r.url_foto ? '<img src="' + e(r.url_foto) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="ms">task_alt</span>') + '</span>' +
         '<span class="badan"><b>' + e(r.kegiatan) + '</b><small class="ek-2baris">' + e(API.tglHari(r.tanggal) + (r.output ? ' · ' + r.output : '')) + '</small>' +
         '<span class="ek-lencana">' + lenc + (r.status_kerja ? '<span class="lencana ' + (WARNA_STATUS[r.status_kerja] || 'abu') + '">' + e(r.status_kerja) + '</span>' : '') + (kt.length && !adaBukti(r) ? '<span class="lencana oranye" title="Belum ada tautan bukti, nama berkas, atau foto">Tanpa bukti</span>' : '') + '</span></span>' +
-        '<span class="ujung">' + R.saklarItem(r) + R.tombolMini('data-teks', 'content_paste', 'Salin teks untuk e-Kinerja') + R.tombolMini('data-salin', 'content_copy', 'Catat lagi (salin)') + R.tombolMini('data-ubah', 'edit', 'Ubah') + R.tombolMini('data-hapus', 'delete', 'Hapus', true) + '</span></div>';
+        '<span class="ujung">' + R.saklarItem(r) + R.tombolMini('data-teks', 'content_paste', 'Salin teks untuk e-Kinerja') + R.tombolMini('data-dok', 'edit_document', 'Buat dokumen dinas dari catatan ini') + R.tombolMini('data-salin', 'content_copy', 'Catat lagi (salin)') + R.tombolMini('data-ubah', 'edit', 'Ubah') + R.tombolMini('data-hapus', 'delete', 'Hapus', true) + '</span></div>';
     };
 
     /* ---------------- 2. REKAP SKP ---------------- */
@@ -391,9 +402,15 @@
         (d.kosongTerakhir.length ? '<div class="ek-chip-daftar">' + d.kosongTerakhir.map(function (t) { return '<button type="button" class="ek-chip" data-catat="' + e(t) + '" title="Catat kegiatan tanggal ini"><span class="ms">add</span>' + e(API.tglHari(t)) + '</button>'; }).join('') + '</div>' : '') + '</section></div>' +
         (d.periksa.length || d.tanpaSkp.length ? '<section class="panel"><div class="panel-kepala"><div><h2><span class="ms">rule</span>Perlu dilengkapi</h2><p>Catatan terkait SKP ini yang belum punya indikator atau bukti' + (d.tanpaSkp.length ? ', serta catatan dalam rentang ini yang belum dikaitkan ke SKP mana pun' : '') + '.</p></div></div><div class="daftar-item">' +
           d.periksa.map(function (p) { return '<div class="item" data-ubahid="' + e(p.id) + '"><span class="badan"><b>' + e(p.kegiatan) + '</b><small>' + e(API.tglHari(p.tanggal)) + '</small></span><span class="ujung"><span class="lencana oranye">' + e(p.masalah) + '</span>' + R.tombolMini('data-ubahrk', 'edit', 'Lengkapi') + '</span></div>'; }).join('') +
-          d.tanpaSkp.map(function (p) { return '<div class="item" data-ubahid="' + e(p.id) + '"><span class="badan"><b>' + e(p.kegiatan) + '</b><small>' + e(API.tglHari(p.tanggal)) + '</small></span><span class="ujung"><span class="lencana abu">tanpa SKP</span>' + R.tombolMini('data-ubahrk', 'edit', 'Kaitkan ke SKP') + '</span></div>'; }).join('') + '</div></section>' : '');
+          d.tanpaSkp.map(function (p) { return '<div class="item" data-ubahid="' + e(p.id) + '"><span class="badan"><b>' + e(p.kegiatan) + '</b><small>' + e(API.tglHari(p.tanggal)) + '</small></span><span class="ujung"><span class="lencana abu">tanpa SKP</span>' + R.tombolMini('data-ubahrk', 'edit', 'Kaitkan ke SKP') + '</span></div>'; }).join('') + '</div></section>' : '') +
+        // v2.2.0: dokumen dinas yang terkait SKP ini pada rentang rekap (server lama tidak mengirim d.dokumen → panel tidak tampil)
+        (d.dokumen ? '<section class="panel" style="margin-top:20px"><div class="panel-kepala"><div><h2><span class="ms">edit_document</span>Dokumen dinas</h2><p>' + (d.jumlahDokumen ? A.angka(d.jumlahDokumen) + ' dokumen terkait SKP ini bertanggal dalam rentang rekap.' : 'Belum ada dokumen terkait SKP ini pada rentang rekap.') + '</p></div>' +
+          '<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-garis btn-kecil" type="button" data-rkdok="laporan"><span class="ms">summarize</span>Laporan dari rekap</button><button class="btn btn-utama btn-kecil" type="button" data-rkdok="narasi"><span class="ms">insights</span>Narasi capaian</button></span></div>' +
+          (d.dokumen.length ? '<div class="daftar-item">' + d.dokumen.map(function (x) { return '<div class="item"><span class="badan"><b>' + e(x.judul || x.label) + '</b><small>' + e(x.label + ' · ' + API.tgl(x.tanggal) + (x.nomor ? ' · No. ' + x.nomor : '') + (x.jumlah_catatan ? ' · ' + x.jumlah_catatan + ' catatan' : '')) + '</small></span>' + (x.jumlah_bukti ? '<span class="ujung"><span class="lencana hijau">bukti ' + x.jumlah_bukti + ' catatan</span></span>' : '') + '</div>'; }).join('') + '</div>' : '') + '</section>' : '');
       var segar = function () { tabRekap(); };
       w.addEventListener('click', function (ev) {
+        var dk = ev.target.closest('[data-rkdok]');
+        if (dk) { st.dokAwal = { jenis: dk.getAttribute('data-rkdok'), skp_id: d.skp.id, dari: d.dari, sampai: d.sampai }; return bukaTab('dokumen'); }   // v2.2.0
         var c = ev.target.closest('[data-catat]');
         if (c) return formKinerja({ tanggal: c.getAttribute('data-catat') }, false, segar);
         var u = ev.target.closest('[data-ubahrk]');
@@ -594,6 +611,17 @@
         },
         saatBerubah: function () { segarStatus(); }
       });
+    };
+
+    /* ---------------- 5. DOKUMEN DINAS (v2.2.0, assets/admin-dokumen.js) ---------------- */
+    var tabDokumen = function () {
+      el.innerHTML = kepala() + '<div id="ek-dok"></div>';
+      pasangKepala();
+      var wadah = $('#ek-dok', el);
+      if (!A.dokumen) { wadah.innerHTML = A.kosong('error', 'Komponen Dokumen Dinas (assets/admin-dokumen.js) belum termuat. Muat ulang halaman (Ctrl+F5).'); return; }
+      var awal = st.dokAwal; st.dokAwal = null;
+      A.dokumen.render(wadah, { aktif: function () { return aktif('dokumen'); }, skp: A.S.cache.skp || [], catatan: A.S.cache.konten.Kinerja || [], awal: awal,
+        segarCatatan: function () { A.S.cache.skpKotor = true; R.daftar('Kinerja', true).catch(function () {}); } });
     };
 
     /* ---------------- muat awal ---------------- */
