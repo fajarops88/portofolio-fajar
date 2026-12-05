@@ -1,11 +1,12 @@
 /*
- * admin-ekinerja.js — modul KINERJA HARIAN (v2.2.0):
+ * admin-ekinerja.js — modul KINERJA HARIAN (v2.2.1):
  *   1. Catatan Harian  — catatan kegiatan + kaitan ke SKP (e-Kinerja pribadi), bukti & catatan pribadi
  *   2. Rekap SKP       — realisasi per indikator, per bulan, hari kerja kosong, catatan yang perlu dilengkapi
  *   3. Kelola SKP      — SKP → RHK → indikator; Salin untuk SKP baru (SK baru, Plt. baru, tahun baru)
  *   4. Asisten AI      — rapikan kalimat & draf laporan (tidak pernah menyimpan sendiri). v2.1.0: banyak penyedia
  *                        (Gemini, Groq, OpenRouter, Mistral, Claude, Grok, …) + failover + pilih model (assets/ai-setup.js)
  *   5. Dokumen Dinas   — v2.2.0: nota dinas, notula, laporan, narasi capaian dari catatan & SKP (assets/admin-dokumen.js).
+ *                        v2.2.1: alur mengikuti Kinerio + dikte suara + asisten AI di semua jenis dokumen.
  *                        Tombol "Buat dokumen" di Catatan Harian (per catatan & sesuai saringan) dan di Rekap SKP.
  * Situs publik tetap hanya menerima tanggal, kegiatan, uraian, dan foto dari catatan yang diaktifkan.
  * SKP, kaitan, bukti, dan catatan pribadi hanya ada di dashboard ini.
@@ -621,7 +622,8 @@
       if (!A.dokumen) { wadah.innerHTML = A.kosong('error', 'Komponen Dokumen Dinas (assets/admin-dokumen.js) belum termuat. Muat ulang halaman (Ctrl+F5).'); return; }
       var awal = st.dokAwal; st.dokAwal = null;
       A.dokumen.render(wadah, { aktif: function () { return aktif('dokumen'); }, skp: A.S.cache.skp || [], catatan: A.S.cache.konten.Kinerja || [], awal: awal,
-        segarCatatan: function () { A.S.cache.skpKotor = true; R.daftar('Kinerja', true).catch(function () {}); } });
+        segarCatatan: function () { A.S.cache.skpKotor = true; R.daftar('Kinerja', true).catch(function () {}); },
+        bukaAsistenAi: function () { bukaTab('ai'); } });   // v2.2.1: tombol di status "mode template" → tab Asisten AI
     };
 
     /* ---------------- muat awal ---------------- */
