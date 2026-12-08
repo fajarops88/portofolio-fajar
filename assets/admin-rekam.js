@@ -3,6 +3,8 @@
  *   Sertifikat (PDF privat → gambar publik via pdf.js), Agenda Kegiatan (kuliah/seminar/rapat, berulang mingguan),
  *   dan Wawasan & Insight (artikel terjadwal). Kinerja Harian ada di admin-ekinerja.js (memakai bantuan A.rekam dari berkas ini).
  * Data disimpan lewat konten.* (CRUD generik); PDF sertifikat lewat sertifikat.pdf / sertifikat.gambar / sertifikat.privat.
+ * v2.4.0: kolom nomor, tanggal mulai/berakhir, durasi JP + tombol "Isi otomatis dari PDF"
+ *   (teks PDF dibaca di browser oleh admin-sertbaca.js; PDF pindaian → gambar halaman 1 → sertifikat.baca / AI).
  * Semua isi dari server ditampilkan lewat esc() — tidak ada innerHTML dari data mentah.
  */
 (function () {
@@ -107,6 +109,23 @@
     });
   }
 
+  /* v2.4.0: gaya blok "Data pelatihan" & tanda kolom yang terisi dari berkas */
+  function gayaIsi() {
+    if (document.getElementById('gaya-sert-isi')) return;
+    var s = document.createElement('style'); s.id = 'gaya-sert-isi';
+    s.textContent = '.sert-isi{border-top:1px solid var(--garis);padding-top:14px;margin-top:2px}' +
+      '.sert-isi-kepala{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}' +
+      '.sert-isi-kepala b{display:block;font-size:15px}.sert-isi-kepala small{color:var(--abu);font-size:13px}' +
+      '.sert-isi-status{margin:8px 0 0;font-size:13.5px;line-height:1.5;color:var(--abu-2);padding:8px 10px;border-radius:8px;background:var(--permukaan-tinggi);overflow-wrap:anywhere}' +
+      '.sert-isi-status.hijau{background:color-mix(in srgb,var(--hijau,#1a7f37) 10%,transparent)}' +
+      '.sert-isi-status.kuning{background:color-mix(in srgb,var(--kuning,#b58100) 14%,transparent)}' +
+      '.bidang.dari-berkas input{border-color:var(--kuning,#b58100);background:color-mix(in srgb,var(--kuning,#b58100) 7%,transparent)}' +
+      '.tanda-isi{margin-left:8px;font-size:11.5px;font-weight:600;color:var(--kuning-teks,#8a6300);white-space:nowrap}' +
+      '.ms.putar{animation:putar-isi 1s linear infinite;display:inline-block;font-size:16px;vertical-align:-3px}@keyframes putar-isi{to{transform:rotate(360deg)}}' +
+      '@media (prefers-reduced-motion:reduce){.ms.putar{animation:none}}';
+    document.head.appendChild(s);
+  }
+
   /* ---------- PDF → gambar (halaman 1) ---------- */
   var pdfSiap = null;
   function muatPdfJs() {
@@ -131,6 +150,14 @@
           return { nama: String(nama || 'sertifikat').replace(/\.pdf$/i, '') + '.jpg', mime: 'image/jpeg', b64: out, ukuran: Math.round(out.length * .75) };
         });
       });
+    });
+  }
+  /** v2.4.0: b64 PDF → teks (maks. 3 halaman; tabel JP kadang di halaman 2) */
+  function teksDariPdf(b64) {
+    return muatPdfJs().then(function (lib) { return lib.getDocument({ data: b64keBytes(b64), isEvalSupported: false }).promise; }).then(function (doc) {
+      var n = Math.min(3, doc.numPages), hal = [], urut = Promise.resolve();
+      for (var i = 1; i <= n; i++) (function (k) { urut = urut.then(function () { return doc.getPage(k).then(function (pg) { return pg.getTextContent(); }).then(function (tc) { hal.push(tc.items); }); }); })(i);
+      return urut.then(function () { try { doc.destroy(); } catch (z) {} return window.SertBaca.susunTeks(hal); });
     });
   }
   /** sumber sertifikat berupa gambar (bukan PDF) → kompres ulang */
@@ -187,13 +214,13 @@
       var tm; $('#cari').oninput = function () { var v = this.value; clearTimeout(tm); tm = setTimeout(function () { f.cari = v; n = PER_HAL; gambar(); var c = $('#cari'); c.focus(); c.setSelectionRange(v.length, v.length); }, 300); };
       $('#f-jenis').onchange = function () { f.jenis = this.value; n = PER_HAL; gambar(); };
       $('#f-status').onchange = function () { f.status = this.value; n = PER_HAL; gambar(); };
-      pasangAksiDaftar(el, 'Sertifikat', { tunggal: 'sertifikat', ubah: form, gambarUlang: gambar, setelahTampil: gambar, catatanHapus: ' Gambar publiknya ikut dihapus; berkas PDF tetap tersimpan di Google Drive.',
+      pasangAksiDaftar(el, 'Sertifikat', { tunggal: 'sertifikat', ubah: form, gambarUlang: gambar, setelahTampil: gambar, catatanHapus: ' Gambar publik dan berkas PDF-nya ikut dipindah ke sampah Google Drive (bisa dipulihkan 30 hari).',
         gambar: function (r, b) { A.sibuk(b, true); buatGambar(r).then(function () { toast('Gambar sertifikat diperbarui.'); gambar(); }).catch(function (x) { A.sibuk(b, false); toast(x.message, 'galat'); }); } });
     };
     var item = function (r) {
       var sembunyi = r.tampil !== 'Ya' || !r.url_gambar;
       return '<div class="item' + (sembunyi ? ' tersembunyi' : '') + '" data-id="' + e(r.id) + '"><span class="gambar" style="width:64px;height:46px">' + (r.url_gambar ? '<img src="' + e(r.url_gambar) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="ms">workspace_premium</span>') + '</span>' +
-        '<span class="badan"><b>' + e(r.nama) + '</b><small>' + e([r.penerbit, r.tahun, r.jenis].filter(Boolean).join(' · ')) + '</small></span><span class="ujung">' +
+        '<span class="badan"><b>' + e(r.nama) + '</b><small>' + e([r.penerbit, r.tahun, r.jenis, r.durasi_jp ? r.durasi_jp + ' JP' : ''].filter(Boolean).join(' · ')) + '</small></span><span class="ujung">' +
         (!r.url_gambar ? '<span class="lencana oranye">Belum bergambar</span>' : '') + (r.pdf_id && r.pdf_privat !== 'Ya' ? '<span class="lencana kuning" title="PDF masih bisa dibuka siapa pun yang punya link-nya (diatur situs lama)">PDF publik</span>' : '') +
         saklarItem(r) + (r.pdf_id ? '<a class="btn btn-ikon mini" href="https://drive.google.com/file/d/' + e(r.pdf_id) + '/view" target="_blank" rel="noopener" aria-label="Buka PDF" title="Buka PDF (hanya Anda)"><span class="ms">picture_as_pdf</span></a>' + tombolMini('data-gambar', 'autorenew', 'Buat ulang gambar dari PDF') : '') +
         tombolMini('data-ubah', 'edit', 'Ubah') + tombolMini('data-hapus', 'delete', 'Hapus', true) + '</span></div>';
@@ -254,28 +281,112 @@
         }).catch(function (x) { toast(x.message, 'galat'); }).then(function () { daftar('Sertifikat', true).then(gambar); });
       });
     };
+    var KOLOM_ISI = [['nomor_sertifikat', 'nomor', 'nomor'], ['tanggal_mulai', 'mulai', 'tanggal mulai'], ['tanggal_berakhir', 'akhir', 'tanggal berakhir'], ['durasi_jp', 'jp', 'JP']];
     var form = function (x) {
-      var baru = !x.id, pdf = null, gbr = null, hapusGbr = false, jenis = {};
+      var baru = !x.id, pdf = null, gbr = null, hapusGbr = false, jenis = {}, sibukIsi = false;
       JENIS_SERT.concat((A.S.cache.konten.Sertifikat || []).map(function (r) { return r.jenis; })).forEach(function (j) { if (j) jenis[j] = 1; });
+      gayaIsi();
       A.modal({ judul: (baru ? 'Tambah' : 'Ubah') + ' sertifikat', lebar: true, isi: '<form id="f-sert" novalidate><div class="grid-form">' +
         '<div class="bidang penuh"><span class="label">Berkas PDF sertifikat (privat)</span><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="btn btn-utama btn-kecil"><span class="ms">picture_as_pdf</span>' + (x.pdf_id ? 'Ganti PDF' : 'Pilih PDF') + '<input type="file" accept="application/pdf" id="in-pdf" class="sr-only"></label>' +
         (x.pdf_id ? '<a class="btn btn-teks btn-kecil" href="https://drive.google.com/file/d/' + e(x.pdf_id) + '/view" target="_blank" rel="noopener"><span class="ms">open_in_new</span>Buka PDF saat ini</a>' : '') +
-        '<small style="color:var(--abu)" id="ket-pdf">Maks. 8 MB. Tidak dibagikan — hanya Anda yang bisa membukanya.</small></div><span class="galat"></span></div>' +
+        '<small style="color:var(--abu)" id="ket-pdf">Maks. 8 MB. Tidak dibagikan — hanya Anda yang bisa membukanya.' + (x.pdf_id ? ' PDF lama dipindah ke sampah Drive bila diganti.' : '') + '</small></div><span class="galat"></span></div>' +
         blokGambar('gbr', x.url_gambar, 'Gambar untuk situs publik', 'Dibuat otomatis dari halaman 1 PDF. Bisa juga pilih gambar sendiri (JPG/PNG).', '1.414/1') +
         A.bidang({ k: 'nama', label: 'Nama sertifikat / pelatihan', nilai: x.nama, wajib: true, maks: 200, penuh: true }) +
         A.bidang({ k: 'penerbit', label: 'Penerbit / penyelenggara', nilai: x.penerbit, maks: 150 }) +
         A.bidang({ k: 'tahun', label: 'Tahun', nilai: x.tahun, maks: 4, placeholder: '2019', atribut: ' inputmode="numeric"' }) +
         A.bidang({ k: 'jenis', label: 'Jenis', nilai: x.jenis || 'Sertifikat', maks: 40, atribut: ' list="dl-jenis"' }) + '<datalist id="dl-jenis">' + Object.keys(jenis).map(function (j) { return '<option value="' + e(j) + '">'; }).join('') + '</datalist>' +
-        A.bidang({ k: 'tampil', label: 'Tampilkan di situs', tipe: 'saklar', nilai: x.tampil === undefined ? true : x.tampil, bantu: 'Hanya sertifikat yang punya gambar yang muncul di situs.' }) + '</div></form>',
+        A.bidang({ k: 'tampil', label: 'Tampilkan di situs', tipe: 'saklar', nilai: x.tampil === undefined ? true : x.tampil, bantu: 'Hanya sertifikat yang punya gambar yang muncul di situs.' }) +
+        // v2.4.0: data pelatihan (khusus admin — tidak tampil di situs dan CV)
+        '<div class="penuh sert-isi"><div class="sert-isi-kepala"><div><b>Data pelatihan</b><small>Hanya terlihat di dashboard ini, tidak tampil di situs maupun CV.</small></div>' +
+        '<button class="btn btn-garis btn-kecil" type="button" id="b-isi"' + (x.pdf_id ? '' : ' disabled') + '><span class="ms">auto_fix_high</span>Isi otomatis dari PDF</button></div>' +
+        '<p class="sert-isi-status" id="isi-status" aria-live="polite">' + (x.pdf_id ? 'Tekan tombol di kanan untuk membaca nomor, tanggal, dan JP dari PDF.' : 'Pilih PDF dulu; nomor, tanggal, dan JP dibaca otomatis.') + '</p></div>' +
+        A.bidang({ k: 'nomor_sertifikat', label: 'Nomor sertifikat', nilai: x.nomor_sertifikat, maks: 120, penuh: true, placeholder: 'mis. 3083/PAIMG-01/PUSBANGSDM/VIII/2026' }) +
+        A.bidang({ k: 'tanggal_mulai', label: 'Tanggal mulai', tipe: 'date', nilai: x.tanggal_mulai }) +
+        A.bidang({ k: 'tanggal_berakhir', label: 'Tanggal berakhir', tipe: 'date', nilai: x.tanggal_berakhir, bantu: 'Kegiatan sehari: isi tanggal yang sama.' }) +
+        A.bidang({ k: 'durasi_jp', label: 'Durasi (JP)', nilai: x.durasi_jp, maks: 4, placeholder: 'mis. 3', atribut: ' inputmode="numeric" pattern="[0-9]*"', bantu: 'Angka jam pelajaran saja.' }) +
+        '</div></form>',
         tombol: [{ teks: 'Batal' }, { teks: '<span class="ms">save</span>' + (baru ? 'Tambahkan' : 'Simpan'), kelas: 'btn-utama', aksi: function (mm) {
+          if (sibukIsi) { toast('Tunggu sebentar, PDF masih dibaca.', 'info'); return false; }
           var fm = $('#f-sert', mm.isi), data = A.ambil(fm);
           if (x.id) data.id = x.id;
+          if (data.tanggal_mulai && !data.tanggal_berakhir) { data.tanggal_berakhir = data.tanggal_mulai; $('[name=tanggal_berakhir]', fm).value = data.tanggal_mulai; }
+          data.durasi_jp = String(data.durasi_jp || '').replace(/\s*jp\s*$/i, '').trim();
+          // data lama (cache sebelum v2.4.0 / setup belum diulang) belum punya kolom ini → kolom kosong tidak dikirim,
+          // supaya isian yang sudah ada di sheet tidak terhapus
+          if (!baru) KOLOM_ISI.forEach(function (k) { if (x[k[0]] === undefined && !data[k[0]]) delete data[k[0]]; });
           var kirim = { tabel: 'Sertifikat', data: data };
           if (pdf) kirim.pdf = pdf;
           if (gbr) kirim.berkas = gbr; else if (hapusGbr) kirim.hapusGambar = true;
           return kirimForm(fm, 'Sertifikat', kirim, gambar);
         } }],
         saatBuka: function (m) {
+          var fm = $('#f-sert', m.isi), st = $('#isi-status', m.isi), bIsi = $('#b-isi', m.isi);
+          var status = function (html, jenis) { st.className = 'sert-isi-status' + (jenis ? ' ' + jenis : ''); st.innerHTML = html; };
+          var kosongSemua = function () { return KOLOM_ISI.every(function (k) { return !String($('[name=' + k[0] + ']', fm).value || '').trim(); }); };
+          // tanda "dari berkas" hilang begitu kolomnya diubah tangan
+          KOLOM_ISI.forEach(function (k) { $('[name=' + k[0] + ']', fm).addEventListener('input', function () { var b = this.closest('.bidang'); b.classList.remove('dari-berkas'); var t = $('.tanda-isi', b); if (t) t.remove(); }); });
+          var terapkan = function (h, sumber, timpa) {
+            var diisi = [], kosong = [];
+            KOLOM_ISI.forEach(function (k) {
+              var inp = $('[name=' + k[0] + ']', fm), v = h[k[1]] === undefined || h[k[1]] === null ? '' : String(h[k[1]]);
+              if (!v) { kosong.push(k[2]); return; }
+              if (!timpa && String(inp.value || '').trim()) return;          // isian tangan tidak ditimpa
+              inp.value = v; diisi.push(k[2]);
+              var b = inp.closest('.bidang'); b.classList.add('dari-berkas');
+              if (!$('.tanda-isi', b)) { var s = document.createElement('span'); s.className = 'tanda-isi'; s.textContent = 'dari ' + sumber + ' · periksa'; b.querySelector('label').appendChild(s); }
+            });
+            var cat = (h.catatan || []).slice();
+            if (!h.mulai && h.terbit) cat = cat.filter(function (c) { return !/tanggal terbit/i.test(c); }).concat(['Tanggal kegiatan tidak tertulis; tanggal terbit ' + API.tglHari(h.terbit) + ' — tanggal dibiarkan kosong']);
+            var teks = diisi.length ? '<b>Terisi dari ' + e(sumber) + ':</b> ' + e(diisi.join(', ')) + '. Periksa sebelum menyimpan.' : '<b>Tidak ada yang bisa diisi dari ' + e(sumber) + '.</b> Isi manual bila perlu.';
+            if (kosong.length && diisi.length) teks += ' Tidak tertulis / tidak terbaca: ' + e(kosong.join(', ')) + '.';
+            if (cat.length) teks += '<br><span class="ms" style="font-size:15px;vertical-align:-3px">info</span> ' + cat.map(e).join(' · ');
+            return { teks: teks, diisi: diisi.length };
+          };
+          var lewatAi = function (gambarB64, lokal, timpa) {
+            status('<span class="ms putar">progress_activity</span> PDF hasil pindai (tanpa teks) — membaca gambar dengan AI…', 'info');
+            return api('sertifikat.baca', { gambar: { mime: 'image/jpeg', b64: gambarB64 } }, { timeout: 90000 }).then(function (r) {
+              if (!r.ok) {
+                var sisa = terapkan(lokal || {}, 'teks PDF', timpa);
+                status('<b>AI belum bisa membaca:</b> ' + e(r.message) + (sisa.diisi ? '<br>' + sisa.teks : ' Isi kolomnya manual.'), 'kuning');
+                return;
+              }
+              var d = r.data, gab = {
+                nomor: d.nomor_sertifikat || (lokal && lokal.nomor) || '', mulai: d.tanggal_mulai, akhir: d.tanggal_berakhir || d.tanggal_mulai,
+                jp: d.durasi_jp, terbit: d.tanggal_terbit || (lokal && lokal.terbit) || '', catatan: []
+              };
+              if (d.satuan === 'jam' && d.durasi_jp) gab.catatan.push('Tertulis ' + d.durasi_jp + ' jam (bukan JP)');
+              if (d.catatan) gab.catatan.push('AI: ' + d.catatan);
+              if (d.yakin && d.yakin !== 'tinggi') gab.catatan.push('Keyakinan AI: ' + d.yakin);
+              var hs = terapkan(gab, 'AI (' + (d.model || d.penyedia || 'gambar') + ')', timpa);
+              status(hs.teks, hs.diisi ? 'hijau' : 'kuning');
+            });
+          };
+          /** sumber: { b64 PDF } atau { gambar: b64 JPEG } ; timpa=true bila ditekan dari tombol */
+          var isiOtomatis = function (sumber, timpa, paksaAi) {
+            if (sibukIsi) return Promise.resolve();
+            sibukIsi = true; A.sibuk(bIsi, true);
+            status('<span class="ms putar">progress_activity</span> Membaca PDF…', 'info');
+            var jalan = sumber.gambar ? lewatAi(sumber.gambar, null, timpa) : teksDariPdf(sumber.b64).then(function (teks) {
+              var h = window.SertBaca.urai(teks);
+              if (paksaAi || (!h.cukup && !h.mulai)) return gambarDariPdf(sumber.b64, 'baca').then(function (g) { return lewatAi(g.b64, h, timpa); });
+              var hs = terapkan(h, 'teks PDF', timpa);
+              status(hs.teks + ' <button class="btn btn-teks btn-kecil" type="button" id="b-isi-ai" style="padding:0 4px;min-height:0">Kurang tepat? Baca ulang dengan AI</button>', hs.diisi ? 'hijau' : 'kuning');
+              var bAi = $('#b-isi-ai', m.isi); if (bAi) bAi.onclick = function () { isiOtomatis(sumber, true, true); };
+            });
+            return jalan.catch(function (z) { status('<b>Gagal membaca PDF:</b> ' + e(z.message) + ' Isi kolomnya manual.', 'kuning'); })
+              .then(function () { sibukIsi = false; A.sibuk(bIsi, false); });
+          };
+          bIsi.onclick = function () {
+            if (pdf) return isiOtomatis({ b64: pdf.b64 }, true);
+            if (!x.pdf_id) return;
+            sibukIsi = true; A.sibuk(bIsi, true); status('<span class="ms putar">progress_activity</span> Mengambil PDF dari Drive…', 'info');
+            api('sertifikat.pdf', { id: x.id }, { timeout: 120000 }).then(function (r) {
+              sibukIsi = false; A.sibuk(bIsi, false);
+              if (!r.ok) return status('<b>PDF tidak bisa diambil:</b> ' + e(r.message), 'kuning');
+              if (r.data.mime === 'application/pdf') return isiOtomatis({ b64: r.data.b64 }, true);
+              return gambarDariB64(r.data.b64, r.data.mime, r.data.nama).then(function (g) { return isiOtomatis({ gambar: g.b64 }, true); });
+            }).catch(function (z) { sibukIsi = false; A.sibuk(bIsi, false); status('<b>Gagal:</b> ' + e(z.message), 'kuning'); });
+          };
           pasangBlokGambar(m.isi, 'gbr', 1600, function (b) { gbr = b; hapusGbr = !b; });
           $('#in-pdf', m.isi).onchange = function () {
             var fl = this.files[0], ket = $('#ket-pdf', m.isi); if (!fl) return;
@@ -283,15 +394,18 @@
             ket.textContent = 'Membaca ' + fl.name + '…';
             bacaB64(fl).then(function (b64) {
               pdf = { nama: fl.name, mime: 'application/pdf', b64: b64 };
+              bIsi.disabled = false;
               ket.textContent = fl.name + ' · ' + Math.round(fl.size / 1024) + ' KB · membuat gambar…';
               var nm = $('[name=nama]', m.isi); if (!nm.value) nm.value = fl.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
-              return gambarDariPdf(b64, fl.name).then(function (g) {
+              var buatGbr = gambarDariPdf(b64, fl.name).then(function (g) {
                 if (gbr && !gbr._dariPdf) { ket.textContent = fl.name + ' siap diunggah (gambar pilihan Anda dipertahankan).'; return; }
                 gbr = { nama: g.nama, mime: g.mime, b64: g.b64, _dariPdf: true }; hapusGbr = false;
                 $('#pv-gbr', m.isi).innerHTML = '<img src="data:image/jpeg;base64,' + g.b64 + '" alt="">'; $('#hapus-gbr', m.isi).hidden = false;
                 $('#ket-gbr', m.isi).textContent = 'Dibuat dari halaman 1 PDF · ' + Math.round(g.ukuran / 1024) + ' KB';
                 ket.textContent = fl.name + ' · ' + Math.round(fl.size / 1024) + ' KB (diunggah saat disimpan)';
               }, function (z) { ket.textContent = fl.name + ' siap diunggah, tetapi gambar gagal dibuat: ' + z.message + ' Pilih gambar manual.'; });
+              // isi otomatis hanya mengisi kolom yang masih kosong; isian yang sudah ada tidak ditimpa
+              return buatGbr.then(function () { if (kosongSemua()) return isiOtomatis({ b64: b64 }, false); status('PDF baru siap. Tekan <b>Isi otomatis dari PDF</b> untuk menimpa nomor, tanggal, dan JP dengan isi PDF ini.'); });
             }).catch(function (z) { pdf = null; toast(z.message, 'galat'); });
             this.value = '';
           };
