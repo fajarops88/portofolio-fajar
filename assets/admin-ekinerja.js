@@ -3,7 +3,8 @@
  *   1. Catatan Harian  — catatan kegiatan + kaitan ke SKP (e-Kinerja pribadi), bukti & catatan pribadi
  *   2. Rekap SKP       — realisasi per indikator, per bulan, hari kerja kosong, catatan yang perlu dilengkapi
  *   3. Kelola SKP      — SKP → RHK → indikator; Salin untuk SKP baru (SK baru, Plt. baru, tahun baru)
- *   4. Asisten AI      — rapikan kalimat & draf laporan (tidak pernah menyimpan sendiri). v2.1.0: banyak penyedia
+ *   4. Asisten AI      — rapikan kalimat & draf laporan (tidak pernah menyimpan sendiri). v2.4.2: pengaturan ini juga dipakai
+ *                        "Isi otomatis dari PDF" di menu Sertifikat. v2.1.0: banyak penyedia
  *                        (Gemini, Groq, OpenRouter, Mistral, Claude, Grok, …) + failover + pilih model (assets/ai-setup.js)
  *   5. Dokumen Dinas   — v2.2.0: nota dinas, notula, laporan, narasi capaian dari catatan & SKP (assets/admin-dokumen.js).
  *                        v2.2.1: alur mengikuti Kinerio + dikte suara + asisten AI di semua jenis dokumen.
@@ -568,8 +569,8 @@
       el.innerHTML = kepala() +
         '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">tune</span>Pengaturan</h2><p id="ai-status">' + statusAi(ai) + '</p></div></div>' +
         '<form id="f-ai" novalidate><div class="grid-form">' +
-        b({ k: 'AI_AKTIF', label: 'Aktifkan asisten AI', tipe: 'saklar', nilai: ai.aktif, penuh: true, bantu: 'Tombol "Rapikan dengan AI" (formulir catatan) dan "Draf laporan" (Rekap SKP) muncul bila aktif dan minimal satu penyedia di bawah sudah punya kunci API.' }) +
-        b({ k: 'AI_BATAS_HARIAN', label: 'Batas pemakaian per hari', tipe: 'number', nilai: ai.batas, atribut: ' min="1" max="500"', bantu: 'Setiap tombol AI yang ditekan dihitung 1 (failover ke penyedia cadangan tidak dihitung lagi). Tombol Uji per penyedia tidak dihitung.' }) +
+        b({ k: 'AI_AKTIF', label: 'Aktifkan asisten AI', tipe: 'saklar', nilai: ai.aktif, penuh: true, bantu: 'Berlaku untuk semua fitur AI: "Rapikan dengan AI" (formulir catatan), "Draf laporan" (Rekap SKP), asisten Dokumen Dinas, dan "Isi otomatis dari PDF" di menu Sertifikat. Bekerja bila aktif dan minimal satu penyedia di bawah sudah punya kunci API (PDF sertifikat hasil pindai butuh model bertanda 📷).' }) +
+        b({ k: 'AI_BATAS_HARIAN', label: 'Batas pemakaian per hari', tipe: 'number', nilai: ai.batas, atribut: ' min="1" max="500"', bantu: 'Dipakai bersama semua fitur AI. Setiap tombol AI yang ditekan dan setiap sertifikat yang dibaca AI dihitung 1 (failover ke penyedia cadangan tidak dihitung lagi). Tombol Uji per penyedia tidak dihitung.' }) +
         '</div><div class="ek-aksi-kanan"><button class="btn btn-garis" type="button" id="ai-tes" title="Kirim 1 permintaan kecil lewat urutan failover (dihitung 1 pemakaian)"><span class="ms">network_check</span>Uji urutan</button><button class="btn btn-utama" type="submit"><span class="ms">save</span>Simpan</button></div></form></section>' +
         '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">hub</span>Penyedia AI &amp; model</h2><p>Penyedia teratas yang aktif dan punya kunci dipakai lebih dulu; bila gagal atau kuotanya habis, otomatis pindah ke berikutnya. Cukup isi kunci penyedia yang Anda pakai.</p></div></div>' +
         (ai.adaTabel === false ? '<div class="info-kotak kuning"><span class="ms">build</span><span>Sheet <b>Pengaturan_AI</b> belum ada. Jalankan <b>setupAppEnvironment</b> sekali lagi di editor Apps Script, lalu buka tab ini lagi.</span></div>' : '<div id="ai-penyedia"></div>') + '</section>' +
