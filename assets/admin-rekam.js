@@ -16,6 +16,9 @@
  *   Form: saklar "Sudah diperiksa" (kolom diperiksa = tanggal); simpan data belum lengkap → pilihan
  *   Lengkapi dulu / Simpan, tandai belum lengkap / Tandai sudah diperiksa & simpan.
  * v2.4.4: tanggal kegiatan tidak tertulis → tanggal mulai & berakhir diisi tanggal terbit (bertanda "dari tanggal terbit").
+ * v2.4.5: kolom Tanggal terbit (khusus dashboard); "Diperiksa AI" vs "Diperiksa" (kolom diperiksa_oleh);
+ *   tombol "Verifikasi dengan AI": baca PDF tiap sertifikat (belum lengkap / semua), isi kolom data yang kosong,
+ *   tandai Diperiksa AI bila AI yakin kolom sisanya tidak tertulis, catat perbedaan tanpa menimpa, laporan CSV.
  * v2.4.3: hitungan detik selama AI membaca; lama baca tampil di status; tombol "Buka pengaturan AI" juga saat semua penyedia gagal.
  * Semua isi dari server ditampilkan lewat esc() — tidak ada innerHTML dari data mentah.
  */
@@ -133,6 +136,39 @@
     return function () { document.removeEventListener('keydown', f, true); };
   }
 
+  /** v2.4.1: hasil AI = utama; hasil pembacaan teks di browser (lokal) hanya mengisi kolom yang tidak ditemukan AI,
+   *  dan perbedaan keduanya dicatat supaya admin bisa membandingkan. (v2.4.5: dipindah ke tingkat modul — dipakai form & verifikasi massal) */
+  function gabungAi(d, lokal) {
+    lokal = lokal || {};
+    var rata = function (s) { return String(s || '').replace(/[\s.]/g, '').toUpperCase(); };
+    var g = { nomor: d.nomor_sertifikat || '', mulai: d.tanggal_mulai || '', akhir: d.tanggal_berakhir || d.tanggal_mulai || '', jp: d.durasi_jp || '',
+      terbit: d.tanggal_terbit || lokal.terbit || '', nama: d.nama || '', penerbit: d.penerbit || '', tahun: d.tahun || '', catatan: [], _sumber: {} };
+    var dariTeks = [], beda = [];
+    if (!g.nomor && lokal.nomor) { g.nomor = lokal.nomor; g._sumber.nomor = 'teks PDF'; dariTeks.push('nomor'); }
+    else if (g.nomor && lokal.nomor && rata(g.nomor) !== rata(lokal.nomor)) beda.push('nomor ' + lokal.nomor);
+    if (!g.mulai && lokal.mulai) { g.mulai = lokal.mulai; g.akhir = lokal.akhir || lokal.mulai; g._sumber.mulai = g._sumber.akhir = 'teks PDF'; dariTeks.push('tanggal'); }
+    else if (g.mulai && lokal.mulai && (g.mulai !== lokal.mulai || g.akhir !== (lokal.akhir || lokal.mulai)))
+      beda.push('tanggal ' + API.tglHari(lokal.mulai) + (lokal.akhir && lokal.akhir !== lokal.mulai ? ' – ' + API.tglHari(lokal.akhir) : ''));
+    if (!g.jp && lokal.jp) { g.jp = lokal.jp; g._sumber.jp = 'teks PDF'; dariTeks.push('JP'); if (lokal.satuan === 'jam') g.catatan.push('Tertulis ' + lokal.jp + ' jam (bukan JP)'); }
+    else if (g.jp && lokal.jp && +g.jp !== +lokal.jp) beda.push(lokal.jp + ' ' + (lokal.satuan || 'JP'));
+    if (d.satuan === 'jam' && d.durasi_jp) g.catatan.push('Tertulis ' + d.durasi_jp + ' jam (bukan JP)');
+    if (dariTeks.length) g.catatan.push('AI tidak menemukan ' + dariTeks.join(', ') + ' — diisi dari pembacaan teks');
+    if (beda.length) g.catatan.push('Pembacaan teks berbeda: ' + beda.join('; '));
+    if (d.catatan) g.catatan.push('AI: ' + d.catatan);
+    if (d.yakin && d.yakin !== 'tinggi') g.catatan.push('Keyakinan AI: ' + d.yakin);
+    if (d.failover) g.catatan.push(d.failover);
+    return g;
+  }
+  /** v2.4.4: tanggal pelaksanaan tidak tertulis → tanggal mulai & berakhir = tanggal terbit (keputusan Fajar, 9 Des 2026).
+   *  cadangan = tanggal terbit yang sudah ada di form/sheet bila AI tidak menemukannya. */
+  function aturTerbit(h, cadangan) {
+    var t = h.terbit || cadangan || '';
+    if (h.mulai || !t) return h;
+    var o = Object.assign({}, h, { mulai: t, akhir: t, _dariTerbit: true, _terbitDipakai: t });   // terbit tidak diubah: cadangan sudah ada di form/sheet
+    o._sumber = Object.assign({}, h._sumber || {}, { mulai: 'tanggal terbit', akhir: 'tanggal terbit' });
+    return o;
+  }
+
   /* v2.4.0: gaya blok "Data pelatihan" & tanda kolom yang terisi dari berkas */
   function gayaIsi() {
     if (document.getElementById('gaya-sert-isi')) return;
@@ -233,10 +269,11 @@
         if (f.status === 'publik') return r.pdf_id && r.pdf_privat !== 'Ya';
         if (f.status === 'periksa') return perluPeriksa(r);
         if (f.status === 'diperiksa') return !!r.diperiksa && kurangSert(r).length > 0;
+        if (f.status === 'diperiksa-ai') return !!r.diperiksa && r.diperiksa_oleh === 'AI';
         return true;
       });
       var p = potong(rows, n);
-      el.innerHTML = kepala('Sertifikat', 'PDF disimpan <b>privat</b> di Google Drive. Pengunjung situs hanya melihat <b>gambar</b> sertifikat (halaman pertama PDF).', '<button class="btn btn-utama" type="button" id="b-tambah"><span class="ms">add</span>Tambah sertifikat</button>') +
+      el.innerHTML = kepala('Sertifikat', 'PDF disimpan <b>privat</b> di Google Drive. Pengunjung situs hanya melihat <b>gambar</b> sertifikat (halaman pertama PDF).', '<button class="btn btn-garis" type="button" id="b-verif-ai" title="AI membaca PDF tiap sertifikat: isi kolom kosong, tandai yang memang tidak tertulis, catat perbedaan"><span class="ms">fact_check</span>Verifikasi dengan AI</button><button class="btn btn-utama" type="button" id="b-tambah"><span class="ms">add</span>Tambah sertifikat</button>') +
         '<div class="grid-kpi">' + kpi('Total sertifikat', 'workspace_premium', A.angka(semua.length), Object.keys(jenis).length + ' jenis') +
         kpi('Tampil di situs', 'public', A.angka(tampilSitus), 'punya gambar & diaktifkan') +
         kpi('Belum bergambar', 'image_not_supported', A.angka(belum.length), belum.length ? '<button class="btn btn-teks btn-kecil" type="button" id="b-massal" style="padding:0;min-height:0">Buat gambar dari PDF →</button>' : 'semua sudah punya gambar', belum.length) +
@@ -245,10 +282,11 @@
         (belum.length ? '<div class="info-kotak kuning" style="margin-bottom:20px"><span class="ms">info</span><span><b>' + belum.length + ' sertifikat belum punya gambar</b> sehingga belum tampil di situs. Gambar dibuat otomatis dari halaman pertama PDF di browser ini (±3–6 detik per sertifikat).</span></div>' : '') +
         '<section class="panel"><div class="alat"><span class="cari"><span class="ms">search</span><input class="input" id="cari" placeholder="Cari nama, penerbit, tahun…" value="' + e(f.cari) + '" aria-label="Cari sertifikat"></span>' +
         '<select class="input" id="f-jenis" aria-label="Filter jenis"><option value="">Semua jenis</option>' + Object.keys(jenis).sort().map(function (j) { return '<option' + (f.jenis === j ? ' selected' : '') + '>' + e(j) + '</option>'; }).join('') + '</select>' +
-        '<select class="input" id="f-status" aria-label="Filter status">' + [['', 'Semua status'], ['tampil', 'Tampil di situs'], ['sembunyi', 'Disembunyikan'], ['belum', 'Belum bergambar'], ['publik', 'PDF masih bisa dibuka lewat link'], ['periksa', 'Belum lengkap (perlu diperiksa)'], ['diperiksa', 'Sudah diperiksa, ada kolom kosong']].map(function (o) { return '<option value="' + o[0] + '"' + (f.status === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+        '<select class="input" id="f-status" aria-label="Filter status">' + [['', 'Semua status'], ['tampil', 'Tampil di situs'], ['sembunyi', 'Disembunyikan'], ['belum', 'Belum bergambar'], ['publik', 'PDF masih bisa dibuka lewat link'], ['periksa', 'Belum lengkap (perlu diperiksa)'], ['diperiksa', 'Sudah diperiksa, ada kolom kosong'], ['diperiksa-ai', 'Diperiksa oleh AI']].map(function (o) { return '<option value="' + o[0] + '"' + (f.status === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="panel-kepala" style="margin-top:6px"><div><p>Diurutkan dari tahun terbaru. ' + rows.length + ' dari ' + semua.length + ' sertifikat.</p></div></div>' +
         (rows.length ? '<div class="daftar-item" id="daftar">' + p.rows.map(item).join('') + '</div>' + p.lebih : A.kosong('workspace_premium', semua.length ? 'Tidak ada sertifikat yang cocok dengan filter.' : 'Belum ada sertifikat. Tambahkan, atau impor dari situs lama lewat menu Migrasi.')) + '</section>';
       $('#b-tambah').onclick = function () { form({}); };
+      $('#b-verif-ai').onclick = function () { verifAi(); };
       if ($('#b-massal')) $('#b-massal').onclick = function () { massal(belum); };
       if ($('#b-privat')) $('#b-privat').onclick = function () { jadikanPrivat(publik); };
       if ($('#b-f-periksa')) $('#b-f-periksa').onclick = function () { f.status = 'periksa'; n = PER_HAL; gambar(); };
@@ -265,9 +303,9 @@
         var it = b.closest('.item'), r = (A.S.cache.konten.Sertifikat || []).filter(function (z) { return z.id === it.dataset.id; })[0]; if (!r) return;
         A.sibuk(b, true);
         var tgl = hariIni();
-        api('konten.simpan', { tabel: 'Sertifikat', data: { id: r.id, nama: r.nama, penerbit: r.penerbit || '', tahun: r.tahun || '', jenis: r.jenis || 'Sertifikat', tampil: r.tampil === 'Ya', diperiksa: tgl } }).then(function (x) {
+        api('konten.simpan', { tabel: 'Sertifikat', data: { id: r.id, nama: r.nama, penerbit: r.penerbit || '', tahun: r.tahun || '', jenis: r.jenis || 'Sertifikat', tampil: r.tampil === 'Ya', diperiksa: tgl, diperiksa_oleh: 'Admin' } }).then(function (x) {
           if (!x.ok) { A.sibuk(b, false); return toast(x.message, 'galat'); }
-          r.diperiksa = tgl; toast('"' + r.nama + '" ditandai sudah diperiksa. Batalkan lewat Ubah bila keliru.'); gambar();
+          r.diperiksa = tgl; r.diperiksa_oleh = 'Admin'; toast('"' + r.nama + '" ditandai sudah diperiksa. Batalkan lewat Ubah bila keliru.'); gambar();
         });
       });
     };
@@ -276,7 +314,7 @@
       return '<div class="item' + (sembunyi ? ' tersembunyi' : '') + '" data-id="' + e(r.id) + '"><span class="gambar" style="width:64px;height:46px">' + (r.url_gambar ? '<img src="' + e(r.url_gambar) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="ms">workspace_premium</span>') + '</span>' +
         '<span class="badan"><b>' + e(r.nama) + '</b><small>' + e([r.penerbit, r.tahun, r.jenis, r.durasi_jp ? r.durasi_jp + ' JP' : ''].filter(Boolean).join(' · ')) +
         (pp ? ' · <span style="color:#8A6300;font-weight:600">kosong: ' + e(kurang.join(', ')) + '</span>' : '') + '</small></span><span class="ujung">' +
-        (pp ? '<span class="lencana kuning" title="Kosong: ' + e(kurang.join(', ')) + '">Belum lengkap</span>' : kurang.length ? '<span class="lencana abu" title="Diperiksa ' + e(API.tglHari(r.diperiksa)) + ' — kosong karena tidak tercantum: ' + e(kurang.join(', ')) + '">Diperiksa</span>' : '') +
+        (pp ? '<span class="lencana kuning" title="Kosong: ' + e(kurang.join(', ')) + '">Belum lengkap</span>' : kurang.length ? '<span class="lencana ' + (r.diperiksa_oleh === 'AI' ? 'biru' : 'abu') + '" title="Diperiksa ' + (r.diperiksa_oleh === 'AI' ? 'oleh AI ' : '') + e(API.tglHari(r.diperiksa)) + ' — kosong karena tidak tercantum: ' + e(kurang.join(', ')) + '">' + (r.diperiksa_oleh === 'AI' ? 'Diperiksa AI' : 'Diperiksa') + '</span>' : '') +
         (!r.url_gambar ? '<span class="lencana oranye">Belum bergambar</span>' : '') + (r.pdf_id && r.pdf_privat !== 'Ya' ? '<span class="lencana kuning" title="PDF masih bisa dibuka siapa pun yang punya link-nya (diatur situs lama)">PDF publik</span>' : '') +
         (pp ? tombolMini('data-periksa', 'task_alt', 'Tandai sudah diperiksa (kolom kosong memang tidak tercantum di sertifikat)') : '') +
         saklarItem(r) + (r.pdf_id ? '<a class="btn btn-ikon mini" href="https://drive.google.com/file/d/' + e(r.pdf_id) + '/view" target="_blank" rel="noopener" aria-label="Buka PDF" title="Buka PDF (hanya Anda)"><span class="ms">picture_as_pdf</span></a>' + tombolMini('data-gambar', 'autorenew', 'Buat ulang gambar dari PDF') : '') +
@@ -338,6 +376,157 @@
         }).catch(function (x) { toast(x.message, 'galat'); }).then(function () { daftar('Sertifikat', true).then(gambar); });
       });
     };
+    /* =====================================================================
+     * v2.4.5: VERIFIKASI DENGAN AI (massal)
+     *   AI membaca PDF tiap sertifikat → kolom data kosong diisi; bila AI YAKIN (keyakinan "tinggi") kolom yang
+     *   tersisa memang tidak tertulis → "Diperiksa AI"; isian yang ada tidak ditimpa, perbedaannya dicatat.
+     *   1 kuota AI per sertifikat. Berurutan (satu per satu) supaya tidak kena batas per menit penyedia.
+     * ===================================================================== */
+    var KOLOM_VERIF = [['nomor_sertifikat', 'nomor', 'nomor'], ['tanggal_mulai', 'mulai', 'tanggal mulai'], ['tanggal_berakhir', 'akhir', 'tanggal berakhir'],
+      ['durasi_jp', 'jp', 'JP'], ['tanggal_terbit', 'terbit', 'tanggal terbit'], ['penerbit', 'penerbit', 'penerbit'], ['tahun', 'tahun', 'tahun']];
+    var KOLOM_PUBLIK_VERIF = { nama: 1, penerbit: 1, tahun: 1 };
+    var verifAi = function () {
+      var semua = (A.S.cache.konten.Sertifikat || []).filter(function (r) { return r.pdf_id; });
+      var belumL = semua.filter(perluPeriksa);
+      var jalan = false, henti = false, alasanHenti = '', laporan = [], hit = { diisi: 0, ai: 0, beda: 0, cocok: 0, gagal: 0 }, kuota = null;
+      var teksV = function (v) { return String(v === undefined || v === null ? '' : v).trim(); };
+      var rataV = function (k, v) { v = teksV(v); return k === 'durasi_jp' ? String(+v || '') : k === 'nomor_sertifikat' ? v.replace(/[\s.]/g, '').toUpperCase() : v.toLowerCase().replace(/[^a-z0-9-]/g, ''); };
+      var m = A.modal({ judul: 'Verifikasi dengan AI', lebar: true, isi:
+        '<p style="color:var(--abu-2);margin-top:0">AI membaca PDF tiap sertifikat, lalu:</p>' +
+        '<ul style="margin:0 0 12px;padding-left:18px;color:var(--abu-2);font-size:14px;line-height:1.6">' +
+        '<li>kolom <b>nomor, tanggal, JP, tanggal terbit</b> (dan penerbit/tahun) yang <b>masih kosong diisi</b>;</li>' +
+        '<li>tanggal pelaksanaan tidak tertulis → tanggal mulai & berakhir = <b>tanggal terbit</b>;</li>' +
+        '<li>bila AI <b>yakin</b> kolom yang tersisa memang tidak tertulis → ditandai <b>Diperiksa AI</b>;</li>' +
+        '<li>isian yang sudah ada <b>tidak ditimpa</b> — perbedaannya dicatat di laporan.</li></ul>' +
+        '<div id="va-cakupan" style="display:flex;flex-direction:column;gap:4px;margin-bottom:10px">' +
+        '<label style="display:flex;gap:8px;align-items:center"><input type="radio" name="va-cakupan" value="periksa"' + (belumL.length ? ' checked' : ' disabled') + '><span>Belum lengkap & belum diperiksa (<b>' + belumL.length + '</b>)</span></label>' +
+        '<label style="display:flex;gap:8px;align-items:center"><input type="radio" name="va-cakupan" value="semua"' + (belumL.length ? '' : ' checked') + '><span>Semua sertifikat yang punya PDF (<b>' + semua.length + '</b>)</span></label></div>' +
+        '<div class="info-kotak" id="va-kuota" style="margin-bottom:12px"><span class="ms">token</span><span>Memeriksa kuota AI…</span></div>' +
+        '<div style="height:10px;border-radius:99px;background:var(--permukaan-tinggi);overflow:hidden"><i id="va-bilah" style="display:block;height:100%;width:0;background:var(--utama);transition:width .3s"></i></div>' +
+        '<p id="va-status" style="font-size:14px;color:var(--abu-2)">Siap. Biarkan tab ini terbuka selama proses (±5–20 detik per sertifikat).</p>' +
+        '<ol id="va-log" style="max-height:280px;overflow:auto;font-size:13px;line-height:1.5;margin:0;padding-left:20px"></ol><div id="va-unduh"></div>',
+        tombol: [{ teks: 'Tutup', aksi: function () { henti = true; gambar(); } }, { teks: '<span class="ms">play_arrow</span>Mulai', kelas: 'btn-utama', aksi: function (mm, b) {
+          if (jalan) { henti = true; b.disabled = true; $('#va-status', mm.isi).textContent = 'Menghentikan setelah sertifikat ini selesai…'; return false; }
+          var pilih = $('[name=va-cakupan]:checked', mm.isi), antre = (pilih && pilih.value === 'semua' ? semua : belumL).slice();
+          if (!antre.length) { toast('Tidak ada sertifikat untuk diverifikasi.', 'info'); return false; }
+          if (kuota && kuota.sisa < 1) { toast('Kuota AI hari ini sudah habis. Naikkan batasnya di Pengaturan AI.', 'galat'); return false; }
+          jalan = true; b.innerHTML = '<span class="ms">stop</span>Hentikan';
+          $$('[name=va-cakupan]', mm.isi).forEach(function (r) { r.disabled = true; });
+          var total = antre.length, ke = 0, status = $('#va-status', mm.isi), bilah = $('#va-bilah', mm.isi);
+          var perbarui = function (teks) {
+            bilah.style.width = Math.round(ke / total * 100) + '%';
+            status.textContent = teks || (ke + ' / ' + total + ' diproses · ' + hit.diisi + ' diisi · ' + hit.ai + ' Diperiksa AI · ' + hit.beda + ' berbeda · ' + hit.cocok + ' sudah cocok' + (hit.gagal ? ' · ' + hit.gagal + ' gagal' : '') + (kuota ? ' · kuota ' + kuota.pakai + '/' + kuota.batas : ''));
+          };
+          var langkah = function () {
+            if (henti || !antre.length) return Promise.resolve();
+            var r = antre.shift();
+            status.textContent = (ke + 1) + ' / ' + total + ' — membaca "' + r.nama.substring(0, 60) + '"…';
+            return verifSatu(r).then(function (h) { catat(r, h); }, function (z) {
+              if (/^(KUOTA|AI_MATI|AI_KUNCI)$/.test(z.code || '')) { henti = true; alasanHenti = z.code === 'KUOTA' ? 'kuota AI hari ini habis' : 'Asisten AI belum siap'; catat(r, { gagal: z.message, berhenti: true }); }
+              else catat(r, { gagal: z.message });
+            }).then(function () { ke++; perbarui(); return new Promise(function (ok) { setTimeout(ok, 300); }); }).then(langkah);
+          };
+          perbarui();
+          langkah().then(function () {
+            jalan = false; b.innerHTML = '<span class="ms">done</span>Selesai'; b.disabled = true;
+            perbarui((alasanHenti ? 'Dihentikan di ' + ke + ' / ' + total + ' — ' + alasanHenti + '. ' : henti && ke < total ? 'Dihentikan di ' + ke + ' / ' + total + '. ' : 'Selesai. ') + hit.diisi + ' sertifikat diisi, ' + hit.ai + ' ditandai Diperiksa AI, ' + hit.beda + ' berbeda (tidak diubah), ' + hit.cocok + ' sudah cocok' + (hit.gagal ? ', ' + hit.gagal + ' gagal' : '') + '.');
+            unduhLaporan(mm);
+            gambar();
+          });
+          return false;
+        } }] });
+      // kuota AI hari ini
+      var tulisKuota = function () {
+        var el = $('#va-kuota', m.isi); if (!el || !kuota) return;
+        var pilih = $('[name=va-cakupan]:checked', m.isi), perlu = pilih && pilih.value === 'semua' ? semua.length : belumL.length;
+        var kurangK = kuota.sisa < perlu;
+        el.className = 'info-kotak' + (!kuota.aktif || kurangK ? ' kuning' : '');
+        el.innerHTML = '<span class="ms">token</span><span>' + (!kuota.aktif ? '<b>Asisten AI mati.</b> Nyalakan dulu di Pengaturan AI. ' :
+          'Kuota AI hari ini: terpakai <b>' + kuota.pakai + '</b> dari <b>' + kuota.batas + '</b> (sisa ' + kuota.sisa + '). Dibutuhkan <b>±' + perlu + '</b> — 1 per sertifikat. ' +
+          (kurangK ? '<b>Tidak cukup:</b> proses berhenti saat kuota habis. Naikkan batasnya dulu (maks. 500). ' : '')) +
+          '<button class="btn btn-teks btn-kecil" type="button" id="va-atur" style="padding:0 4px;min-height:0;height:auto">Buka pengaturan AI</button></span>';
+        $('#va-atur', m.isi).onclick = function () { if (jalan) return toast('Hentikan verifikasi dulu.', 'info'); m.tutup(); location.hash = '#/kinerja/ai'; };
+      };
+      api('ai.status', {}).then(function (x) {
+        if (!x.ok) { var el = $('#va-kuota', m.isi); if (el) el.innerHTML = '<span class="ms">token</span><span>Kuota AI tidak bisa diperiksa: ' + e(x.message) + '</span>'; return; }
+        kuota = { aktif: !!x.data.aktif, pakai: +x.data.pakai || 0, batas: +x.data.batas || 0 }; kuota.sisa = Math.max(0, kuota.batas - kuota.pakai);
+        tulisKuota();
+      });
+      $$('[name=va-cakupan]', m.isi).forEach(function (r) { r.onchange = tulisKuota; });
+
+      /** satu sertifikat: PDF → teks (atau gambar halaman 1) → AI → gabung → simpan perubahan */
+      var verifSatu = function (r) {
+        return api('sertifikat.pdf', { id: r.id }, { timeout: 120000 }).then(function (x) {
+          if (!x.ok) throw new Error('PDF tidak bisa diambil: ' + x.message);
+          if (x.data.mime !== 'application/pdf') return gambarDariB64(x.data.b64, x.data.mime, x.data.nama).then(function (g) { return { isi: { gambar: g.b64 }, lokal: null }; });
+          return teksDariPdf(x.data.b64).then(function (teks) {
+            var lokal = window.SertBaca.urai(teks);
+            if (lokal.cukup) return { isi: { teks: window.SertBaca.rapikan(teks).substring(0, 9000) }, lokal: lokal };
+            return gambarDariPdf(x.data.b64, 'baca').then(function (g) { return { isi: { gambar: g.b64 }, lokal: lokal }; });
+          });
+        }).then(function (s2) {
+          var kirim = s2.isi.teks ? { teks: s2.isi.teks } : { gambar: { mime: 'image/jpeg', b64: s2.isi.gambar } };
+          return api('sertifikat.baca', kirim, { timeout: 90000 }).then(function (rb) {
+            if (!rb.ok) { var z = new Error(rb.message); z.code = rb.code; throw z; }
+            if (rb.data.batas) { kuota = { aktif: true, pakai: +rb.data.pakai || 0, batas: +rb.data.batas }; kuota.sisa = Math.max(0, kuota.batas - kuota.pakai); }
+            return { d: rb.data, lokal: s2.lokal };
+          });
+        }).then(function (o) {
+          var h = aturTerbit(gabungAi(o.d, o.lokal), teksV(r.tanggal_terbit));
+          if (!h.tahun) h.tahun = String(h.akhir || h.mulai || h.terbit || '').substring(0, 4);
+          var patch = {}, diisi = [], beda = [];
+          KOLOM_VERIF.forEach(function (k) {
+            var lama = teksV(r[k[0]]), baruV = teksV(h[k[1]]);
+            if (!baruV) return;
+            if (!lama) { patch[k[0]] = k[0] === 'durasi_jp' ? +baruV : baruV; diisi.push(k[2] + (h._dariTerbit && (k[1] === 'mulai' || k[1] === 'akhir') ? ' (= tanggal terbit)' : '')); }
+            else if (rataV(k[0], lama) !== rataV(k[0], baruV)) beda.push(k[2] + ': tersimpan "' + lama + '" · AI "' + baruV + '"');
+          });
+          if (h.nama && rataV('nama', r.nama) !== rataV('nama', h.nama)) beda.push('nama: AI "' + h.nama + '"');
+          // tanggal hanya diisi berpasangan (validasi: berakhir butuh mulai)
+          if ((patch.tanggal_mulai || patch.tanggal_berakhir) && !(teksV(r.tanggal_mulai) || patch.tanggal_mulai)) { delete patch.tanggal_berakhir; }
+          if (patch.tanggal_mulai && !teksV(r.tanggal_berakhir) && !patch.tanggal_berakhir) patch.tanggal_berakhir = patch.tanggal_mulai;
+          var jadi = Object.assign({}, r, patch), sisa = kurangSert(jadi).filter(function (k) { return k !== 'gambar'; });
+          var tandai = false, ket = [];
+          if (sisa.length && !r.diperiksa) {
+            if (!jadi.url_gambar) ket.push('belum bergambar — buat gambar dulu, lalu verifikasi lagi');
+            else if (o.d.yakin === 'tinggi') tandai = true;
+            else ket.push('AI kurang yakin (' + (o.d.yakin || '?') + ') bahwa ' + sisa.join(', ') + ' tidak tertulis — periksa sendiri');
+          }
+          if (o.d.catatan) ket.push('AI: ' + o.d.catatan);
+          var hasil = { diisi: diisi, beda: beda, tandai: tandai, sisa: sisa, ket: ket, model: o.d.model || o.d.penyedia || '' };
+          if (!Object.keys(patch).length && !tandai) return hasil;
+          var data = Object.assign({ id: r.id, nama: r.nama, penerbit: teksV(r.penerbit), tahun: teksV(r.tahun), jenis: r.jenis || 'Sertifikat', tampil: r.tampil === 'Ya' }, patch);
+          if (tandai) { data.diperiksa = hariIni(); data.diperiksa_oleh = 'AI'; }
+          return api('konten.simpan', { tabel: 'Sertifikat', data: data }).then(function (x) {
+            if (!x.ok) throw new Error('Gagal menyimpan: ' + (x.data && x.data.galat ? Object.keys(x.data.galat).map(function (k) { return x.data.galat[k]; }).join('; ') : x.message));
+            Object.assign(r, patch); if (tandai) { r.diperiksa = data.diperiksa; r.diperiksa_oleh = 'AI'; }
+            return hasil;
+          });
+        });
+      };
+      var catat = function (r, h) {
+        var li = document.createElement('li'), bagian = [];
+        if (h.gagal) { hit.gagal++; bagian.push('<span style="color:var(--merah)">✗ ' + e(h.gagal) + '</span>'); }
+        else {
+          if (h.diisi.length) { hit.diisi++; bagian.push('<span style="color:var(--hijau)">+ diisi: ' + e(h.diisi.join(', ')) + '</span>'); }
+          if (h.tandai) { hit.ai++; bagian.push('<span style="color:#003EA8">✓ Diperiksa AI: ' + e(h.sisa.join(', ')) + ' tidak tertulis</span>'); }
+          if (h.beda.length) { hit.beda++; bagian.push('<span style="color:#8A6300">⚠ berbeda (tidak diubah) — ' + e(h.beda.join(' · ')) + '</span>'); }
+          if (!h.diisi.length && !h.tandai && !h.beda.length) { hit.cocok++; bagian.push('<span style="color:var(--abu-2)">= cocok' + (h.sisa.length ? ', masih kosong: ' + e(h.sisa.join(', ')) : '') + '</span>'); }
+          if (h.ket.length) bagian.push('<span style="color:var(--abu-2)">' + e(h.ket.join(' · ')) + '</span>');
+        }
+        li.innerHTML = '<b>' + e(r.nama) + '</b> — ' + bagian.join(' · ');
+        var log = $('#va-log', m.isi); if (log) { log.appendChild(li); log.scrollTop = log.scrollHeight; }
+        laporan.push([r.id, r.nama, h.gagal ? 'gagal' : (h.tandai ? 'diperiksa AI' : h.diisi.length ? 'diisi' : h.beda.length ? 'berbeda' : 'cocok'),
+          h.gagal ? '' : h.diisi.join('; '), h.gagal ? '' : h.beda.join('; '), h.gagal || (h.ket || []).join('; '), h.model || '']);
+      };
+      var unduhLaporan = function (mm) {
+        if (!laporan.length) return;
+        var sel = function (v) { v = String(v === undefined || v === null ? '' : v); return /[",;\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+        var csv = '﻿' + [['id', 'nama', 'hasil', 'diisi', 'berbeda (tidak diubah)', 'catatan', 'model AI']].concat(laporan).map(function (b) { return b.map(sel).join(';'); }).join('\r\n');
+        var url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+        var el = $('#va-unduh', mm.isi); if (el) el.innerHTML = '<a class="btn btn-garis btn-kecil" id="va-csv" href="' + url + '" download="verifikasi-sertifikat-' + hariIni() + '.csv" style="margin-top:10px"><span class="ms">download</span>Unduh laporan (CSV)</a>';
+      };
+    };
     /** v2.4.2: simpan data yang belum lengkap → 'batal' | 'simpan' | 'periksa' */
     var tanyaLengkap = function (kurang) {
       return new Promise(function (ok) {
@@ -353,7 +542,8 @@
         $$('[data-tutup]', mm.el).forEach(function (b) { b.onclick = mm.tutup; });
       });
     };
-    var KOLOM_ISI = [['nomor_sertifikat', 'nomor', 'nomor'], ['tanggal_mulai', 'mulai', 'tanggal mulai'], ['tanggal_berakhir', 'akhir', 'tanggal berakhir'], ['durasi_jp', 'jp', 'JP']];
+    var KOLOM_ISI = [['nomor_sertifikat', 'nomor', 'nomor'], ['tanggal_mulai', 'mulai', 'tanggal mulai'], ['tanggal_berakhir', 'akhir', 'tanggal berakhir'], ['durasi_jp', 'jp', 'JP'],
+      ['tanggal_terbit', 'terbit', 'tanggal terbit']];                // v2.4.5
     // v2.4.2: kolom publik (situs & CV) — tidak pernah ditimpa; perbedaan jadi usulan
     var KOLOM_PUBLIK = [['nama', 'nama', 'nama'], ['penerbit', 'penerbit', 'penerbit'], ['tahun', 'tahun', 'tahun']];
     var form = function (x) {
@@ -376,25 +566,35 @@
         '<button class="btn btn-garis btn-kecil" type="button" id="b-isi"' + (x.pdf_id ? '' : ' disabled') + '><span class="ms">auto_fix_high</span>Isi otomatis dari PDF</button></span></div>' +
         '<p class="sert-isi-status" id="isi-status" aria-live="polite">' + (x.pdf_id ? 'Tekan <b>Isi otomatis dari PDF</b> agar AI membaca nama, penerbit, tahun, nomor, tanggal, dan JP dari PDF. Nama, penerbit, dan tahun yang sudah terisi tidak ditimpa.' : 'Pilih PDF dulu; nama, penerbit, tahun, nomor, tanggal, dan JP dibaca AI secara otomatis.') + '</p></div>' +
         A.bidang({ k: 'nomor_sertifikat', label: 'Nomor sertifikat', nilai: x.nomor_sertifikat, maks: 120, penuh: true, placeholder: 'mis. 3083/PAIMG-01/PUSBANGSDM/VIII/2026' }) +
-        A.bidang({ k: 'tanggal_mulai', label: 'Tanggal mulai', tipe: 'date', nilai: x.tanggal_mulai }) +
-        A.bidang({ k: 'tanggal_berakhir', label: 'Tanggal berakhir', tipe: 'date', nilai: x.tanggal_berakhir, bantu: 'Kegiatan sehari: isi tanggal yang sama. Tanggal kegiatan tidak tertulis: pakai tanggal terbit.' }) +
+        A.bidang({ k: 'tanggal_mulai', label: 'Tanggal mulai', tipe: 'date', nilai: x.tanggal_mulai, bantu: 'Tanggal pelaksanaan (acara).' }) +
+        A.bidang({ k: 'tanggal_berakhir', label: 'Tanggal berakhir', tipe: 'date', nilai: x.tanggal_berakhir, bantu: 'Kegiatan sehari: isi tanggal yang sama. Tanggal pelaksanaan tidak tertulis: dikosongkan saja, otomatis diisi tanggal terbit saat disimpan.' }) +
         A.bidang({ k: 'durasi_jp', label: 'Durasi (JP)', nilai: x.durasi_jp, maks: 4, placeholder: 'mis. 3', atribut: ' inputmode="numeric" pattern="[0-9]*"', bantu: 'Angka jam pelajaran saja.' }) +
+        // v2.4.5: tanggal terbit (tanggal tanda tangan, mis. "Jakarta, 17 November 2026")
+        A.bidang({ k: 'tanggal_terbit', label: 'Tanggal terbit', tipe: 'date', nilai: x.tanggal_terbit, bantu: 'Tanggal penandatanganan sertifikat.' }) +
         // v2.4.2: verifikasi
         A.bidang({ k: 'diperiksa', label: 'Sudah diperiksa', tipe: 'saklar', nilai: !!x.diperiksa, penuh: true,
-          bantu: 'Nyalakan bila kolom yang masih kosong memang tidak tercantum di sertifikat (mis. sertifikat tanpa JP). Sertifikat yang lengkap tidak perlu ini.' + (x.diperiksa ? ' Ditandai ' + API.tglHari(x.diperiksa) + '.' : '') }) +
+          bantu: 'Nyalakan bila kolom yang masih kosong memang tidak tercantum di sertifikat (mis. sertifikat tanpa JP). Sertifikat yang lengkap tidak perlu ini.' +
+            (x.diperiksa ? ' Ditandai ' + (x.diperiksa_oleh === 'AI' ? 'oleh AI ' : '') + API.tglHari(x.diperiksa) + '.' : '') }) +
         '</div></form>',
         tombol: [{ teks: 'Batal' }, { teks: '<span class="ms">save</span>' + (baru ? 'Tambahkan' : 'Simpan'), kelas: 'btn-utama', aksi: function (mm) {
           if (sibukIsi) { toast('Tunggu sebentar, PDF masih dibaca.', 'info'); return false; }
           var fm = $('#f-sert', mm.isi), data = A.ambil(fm);
           if (x.id) data.id = x.id;
           if (data.tanggal_mulai && !data.tanggal_berakhir) { data.tanggal_berakhir = data.tanggal_mulai; $('[name=tanggal_berakhir]', fm).value = data.tanggal_mulai; }
+          // v2.4.5: tanggal pelaksanaan kosong + tanggal terbit ada → tanggal mulai & berakhir = tanggal terbit
+          if (!data.tanggal_mulai && !data.tanggal_berakhir && data.tanggal_terbit) {
+            data.tanggal_mulai = data.tanggal_berakhir = data.tanggal_terbit;
+            $('[name=tanggal_mulai]', fm).value = $('[name=tanggal_berakhir]', fm).value = data.tanggal_terbit;
+          }
           data.durasi_jp = String(data.durasi_jp || '').replace(/\s*jp\s*$/i, '').trim();
           // data lama (cache sebelum v2.4.0 / setup belum diulang) belum punya kolom ini → kolom kosong tidak dikirim,
           // supaya isian yang sudah ada di sheet tidak terhapus
           if (!baru) KOLOM_ISI.forEach(function (k) { if (x[k[0]] === undefined && !data[k[0]]) delete data[k[0]]; });
           // v2.4.2: verifikasi — tanggal saat saklar dinyalakan (tanggal lama dipertahankan)
           data.diperiksa = data.diperiksa ? (x.diperiksa || hariIni()) : '';
+          data.diperiksa_oleh = data.diperiksa ? (x.diperiksa ? (x.diperiksa_oleh || 'Admin') : 'Admin') : '';   // v2.4.5
           if (!baru && x.diperiksa === undefined && !data.diperiksa) delete data.diperiksa;
+          if (!baru && x.diperiksa_oleh === undefined && !data.diperiksa_oleh) delete data.diperiksa_oleh;
           var kirimSekarang = function () {
             var kirim = { tabel: 'Sertifikat', data: data };
             if (pdf) kirim.pdf = pdf;
@@ -405,7 +605,7 @@
             penerbit: data.penerbit, tahun: data.tahun, url_gambar: gbr || (x.url_gambar && !hapusGbr) ? 'ada' : '' });
           if (!kurang.length || data.diperiksa) return kirimSekarang();
           return tanyaLengkap(kurang).then(function (j) {
-            if (j === 'periksa') { data.diperiksa = hariIni(); $('[name=diperiksa]', fm).checked = true; return kirimSekarang(); }
+            if (j === 'periksa') { data.diperiksa = hariIni(); data.diperiksa_oleh = 'Admin'; $('[name=diperiksa]', fm).checked = true; return kirimSekarang(); }
             if (j === 'simpan') return kirimSekarang();
             return false;                                          // "Lengkapi dulu": form tetap terbuka
           });
@@ -428,10 +628,7 @@
             var diisi = [], kosong = [], usul = [];
             usulan = {};
             // v2.4.4: tanggal kegiatan tidak tertulis → tanggal mulai & berakhir = tanggal terbit (keputusan Fajar, 9 Des 2026)
-            if (!h.mulai && h.terbit) {
-              h = Object.assign({}, h, { mulai: h.terbit, akhir: h.terbit, _dariTerbit: true });
-              h._sumber = Object.assign({}, h._sumber || {}, { mulai: 'tanggal terbit', akhir: 'tanggal terbit' });
-            }
+            h = aturTerbit(h, String($('[name=tanggal_terbit]', fm).value || '').trim());
             // v2.4.2: nama, penerbit, tahun — diisi bila kosong; bila sudah ada dan berbeda → usulan (tidak pernah ditimpa)
             KOLOM_PUBLIK.forEach(function (k) {
               var inp = $('[name=' + k[0] + ']', fm), v = h[k[1]] === undefined || h[k[1]] === null ? '' : String(h[k[1]]).trim();
@@ -451,7 +648,7 @@
               tandai(inp, (h._sumber && h._sumber[k[1]]) || sumber.replace(/\s*\(.*\)\s*$/, ''));
             });
             var cat = (h.catatan || []).slice();
-            if (h._dariTerbit) cat = cat.filter(function (c) { return !/tanggal terbit/i.test(c); }).concat(['Tanggal kegiatan tidak tertulis — tanggal mulai & berakhir diisi tanggal terbit (' + API.tglHari(h.terbit) + ')']);
+            if (h._dariTerbit) cat = cat.filter(function (c) { return !/tanggal terbit/i.test(c); }).concat(['Tanggal kegiatan tidak tertulis — tanggal mulai & berakhir diisi tanggal terbit (' + API.tglHari(h._terbitDipakai) + ')']);
             var teks = diisi.length ? '<b>Terisi dari ' + e(sumber) + ':</b> ' + e(diisi.join(', ')) + '. Periksa sebelum menyimpan.' : '<b>Tidak ada yang bisa diisi dari ' + e(sumber) + '.</b> Isi manual bila perlu.';
             if (kosong.length && diisi.length) teks += ' Tidak tertulis / tidak terbaca: ' + e(kosong.join(', ')) + '.';
             if (cat.length) teks += '<br><span class="ms" style="font-size:15px;vertical-align:-3px">info</span> ' + cat.map(e).join(' · ');
@@ -461,29 +658,7 @@
             }).join('');
             return { teks: teks, diisi: diisi.length };
           };
-          /** v2.4.1: hasil AI = utama; hasil pembacaan teks di browser (lokal) hanya mengisi kolom yang tidak ditemukan AI,
-           *  dan perbedaan keduanya ditampilkan supaya admin bisa membandingkan. */
-          var gabung = function (d, lokal) {
-            lokal = lokal || {};
-            var rata = function (s) { return String(s || '').replace(/[\s.]/g, '').toUpperCase(); };
-            var g = { nomor: d.nomor_sertifikat || '', mulai: d.tanggal_mulai || '', akhir: d.tanggal_berakhir || d.tanggal_mulai || '', jp: d.durasi_jp || '',
-              terbit: d.tanggal_terbit || lokal.terbit || '', nama: d.nama || '', penerbit: d.penerbit || '', tahun: d.tahun || '', catatan: [], _sumber: {} };
-            var dariTeks = [], beda = [];
-            if (!g.nomor && lokal.nomor) { g.nomor = lokal.nomor; g._sumber.nomor = 'teks PDF'; dariTeks.push('nomor'); }
-            else if (g.nomor && lokal.nomor && rata(g.nomor) !== rata(lokal.nomor)) beda.push('nomor ' + lokal.nomor);
-            if (!g.mulai && lokal.mulai) { g.mulai = lokal.mulai; g.akhir = lokal.akhir || lokal.mulai; g._sumber.mulai = g._sumber.akhir = 'teks PDF'; dariTeks.push('tanggal'); }
-            else if (g.mulai && lokal.mulai && (g.mulai !== lokal.mulai || g.akhir !== (lokal.akhir || lokal.mulai)))
-              beda.push('tanggal ' + API.tglHari(lokal.mulai) + (lokal.akhir && lokal.akhir !== lokal.mulai ? ' – ' + API.tglHari(lokal.akhir) : ''));
-            if (!g.jp && lokal.jp) { g.jp = lokal.jp; g._sumber.jp = 'teks PDF'; dariTeks.push('JP'); if (lokal.satuan === 'jam') g.catatan.push('Tertulis ' + lokal.jp + ' jam (bukan JP)'); }
-            else if (g.jp && lokal.jp && +g.jp !== +lokal.jp) beda.push(lokal.jp + ' ' + (lokal.satuan || 'JP'));
-            if (d.satuan === 'jam' && d.durasi_jp) g.catatan.push('Tertulis ' + d.durasi_jp + ' jam (bukan JP)');
-            if (dariTeks.length) g.catatan.push('AI tidak menemukan ' + dariTeks.join(', ') + ' — diisi dari pembacaan teks');
-            if (beda.length) g.catatan.push('Pembacaan teks berbeda: ' + beda.join('; '));
-            if (d.catatan) g.catatan.push('AI: ' + d.catatan);
-            if (d.yakin && d.yakin !== 'tinggi') g.catatan.push('Keyakinan AI: ' + d.yakin);
-            if (d.failover) g.catatan.push(d.failover);
-            return g;
-          };
+          var gabung = gabungAi;                                 // v2.4.5: fungsi tingkat modul
           var tautan = function (id, teks) { return ' <button class="btn btn-teks btn-kecil" type="button" id="' + id + '" style="padding:0 4px;min-height:0;height:auto;white-space:normal;text-align:left;max-width:100%">' + teks + '</button>'; };
           /** isi = { teks } atau { gambar: b64 JPEG }; lokal = hasil SertBaca.urai (boleh null) */
           var bacaAi = function (isi, lokal, timpa, ulang) {
