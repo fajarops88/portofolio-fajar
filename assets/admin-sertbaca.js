@@ -1,11 +1,14 @@
 /*
- * admin-sertbaca.js — v2.4.0 (nama berawalan admin- agar tidak disimpan service worker situs publik)
+ * admin-sertbaca.js — v2.4.1 (nama berawalan admin- agar tidak disimpan service worker situs publik)
  * Membaca nomor sertifikat, tanggal kegiatan (mulai–berakhir), durasi (JP), dan tanggal terbit
- * dari TEKS sebuah PDF sertifikat. Berjalan di browser admin; teks PDF tidak dikirim ke mana pun.
- * PDF hasil pindai (tanpa teks) ditangani admin-rekam.js lewat sertifikat.baca (AI membaca gambar).
+ * dari TEKS sebuah PDF sertifikat. Berjalan di browser admin, tanpa server.
+ * v2.4.1: hasil berkas ini menjadi CADANGAN. admin-rekam.js mengirim teks PDF (hasil rapikan) ke sertifikat.baca agar
+ *   dibaca AI (server menyamarkan NIP/NIK, tanggal lahir, email, telepon, tautan dulu); PDF pindaian dikirim sebagai gambar.
+ *   urai() dipakai bila AI mati/gagal/kuota habis, dan untuk mengisi kolom yang tidak ditemukan AI.
  *
  * API (window.SertBaca):
  *   susunTeks(halaman)  halaman = [ [item pdf.js getTextContent()], ... ] → teks per baris
+ *   rapikan(teks)       huruf berjarak & kata kembar dirapikan (teks yang dikirim ke AI)
  *   urai(teks)          → { nomor, mulai, akhir, jp, satuan, terbit, kata, cukup, catatan[] }
  *                         nilai yang tidak tertulis dikosongkan (tidak ditebak)
  * Aturan dibuat dari format 154 sertifikat nyata (LAN/SIBANGKOM, BKN, BPSDM Kaltim, Kemenkeu, KPK, Microsoft, dll.).
@@ -224,5 +227,5 @@
     return hasil;
   }
 
-  return { susunTeks: susunTeks, urai: urai, _normal: normal, _cariTanggal: cariTanggal, _cariRentang: cariRentang, _cariNomor: cariNomor, _cariJp: cariJp };
+  return { susunTeks: susunTeks, rapikan: normal, urai: urai, _normal: normal, _cariTanggal: cariTanggal, _cariRentang: cariRentang, _cariNomor: cariNomor, _cariJp: cariJp };
 });

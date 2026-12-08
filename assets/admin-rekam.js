@@ -5,6 +5,9 @@
  * Data disimpan lewat konten.* (CRUD generik); PDF sertifikat lewat sertifikat.pdf / sertifikat.gambar / sertifikat.privat.
  * v2.4.0: kolom nomor, tanggal mulai/berakhir, durasi JP + tombol "Isi otomatis dari PDF"
  *   (teks PDF dibaca di browser oleh admin-sertbaca.js; PDF pindaian → gambar halaman 1 → sertifikat.baca / AI).
+ * v2.4.1: SEMUA sertifikat dibaca AI (sertifikat.baca): PDF berteks → teks PDF, PDF pindaian → gambar halaman 1.
+ *   Pembacaan teks di browser menjadi cadangan (AI mati/gagal/kuota habis) dan pengisi kolom yang tidak ditemukan AI.
+ *   Gambar JPG untuk situs tetap dibuat di browser dari halaman 1 PDF (tidak lewat AI).
  * Semua isi dari server ditampilkan lewat esc() — tidak ada innerHTML dari data mentah.
  */
 (function () {
@@ -299,7 +302,7 @@
         // v2.4.0: data pelatihan (khusus admin — tidak tampil di situs dan CV)
         '<div class="penuh sert-isi"><div class="sert-isi-kepala"><div><b>Data pelatihan</b><small>Hanya terlihat di dashboard ini, tidak tampil di situs maupun CV.</small></div>' +
         '<button class="btn btn-garis btn-kecil" type="button" id="b-isi"' + (x.pdf_id ? '' : ' disabled') + '><span class="ms">auto_fix_high</span>Isi otomatis dari PDF</button></div>' +
-        '<p class="sert-isi-status" id="isi-status" aria-live="polite">' + (x.pdf_id ? 'Tekan tombol di kanan untuk membaca nomor, tanggal, dan JP dari PDF.' : 'Pilih PDF dulu; nomor, tanggal, dan JP dibaca otomatis.') + '</p></div>' +
+        '<p class="sert-isi-status" id="isi-status" aria-live="polite">' + (x.pdf_id ? 'Tekan tombol di kanan agar AI membaca nomor, tanggal, dan JP dari PDF.' : 'Pilih PDF dulu; nomor, tanggal, dan JP dibaca AI secara otomatis.') + '</p></div>' +
         A.bidang({ k: 'nomor_sertifikat', label: 'Nomor sertifikat', nilai: x.nomor_sertifikat, maks: 120, penuh: true, placeholder: 'mis. 3083/PAIMG-01/PUSBANGSDM/VIII/2026' }) +
         A.bidang({ k: 'tanggal_mulai', label: 'Tanggal mulai', tipe: 'date', nilai: x.tanggal_mulai }) +
         A.bidang({ k: 'tanggal_berakhir', label: 'Tanggal berakhir', tipe: 'date', nilai: x.tanggal_berakhir, bantu: 'Kegiatan sehari: isi tanggal yang sama.' }) +
@@ -332,8 +335,11 @@
               if (!v) { kosong.push(k[2]); return; }
               if (!timpa && String(inp.value || '').trim()) return;          // isian tangan tidak ditimpa
               inp.value = v; diisi.push(k[2]);
-              var b = inp.closest('.bidang'); b.classList.add('dari-berkas');
-              if (!$('.tanda-isi', b)) { var s = document.createElement('span'); s.className = 'tanda-isi'; s.textContent = 'dari ' + sumber + ' · periksa'; b.querySelector('label').appendChild(s); }
+              // tanda di label dibuat pendek (nama model hanya di status) supaya tidak meluap di layar HP
+              var b = inp.closest('.bidang'), asal = (h._sumber && h._sumber[k[1]]) || sumber.replace(/\s*\(.*\)\s*$/, ''), t = $('.tanda-isi', b);
+              b.classList.add('dari-berkas');
+              if (!t) { t = document.createElement('span'); t.className = 'tanda-isi'; b.querySelector('label').appendChild(t); }
+              t.textContent = 'dari ' + asal + ' · periksa';
             });
             var cat = (h.catatan || []).slice();
             if (!h.mulai && h.terbit) cat = cat.filter(function (c) { return !/tanggal terbit/i.test(c); }).concat(['Tanggal kegiatan tidak tertulis; tanggal terbit ' + API.tglHari(h.terbit) + ' — tanggal dibiarkan kosong']);
@@ -342,36 +348,58 @@
             if (cat.length) teks += '<br><span class="ms" style="font-size:15px;vertical-align:-3px">info</span> ' + cat.map(e).join(' · ');
             return { teks: teks, diisi: diisi.length };
           };
-          var lewatAi = function (gambarB64, lokal, timpa) {
-            status('<span class="ms putar">progress_activity</span> PDF hasil pindai (tanpa teks) — membaca gambar dengan AI…', 'info');
-            return api('sertifikat.baca', { gambar: { mime: 'image/jpeg', b64: gambarB64 } }, { timeout: 90000 }).then(function (r) {
+          /** v2.4.1: hasil AI = utama; hasil pembacaan teks di browser (lokal) hanya mengisi kolom yang tidak ditemukan AI,
+           *  dan perbedaan keduanya ditampilkan supaya admin bisa membandingkan. */
+          var gabung = function (d, lokal) {
+            lokal = lokal || {};
+            var rata = function (s) { return String(s || '').replace(/[\s.]/g, '').toUpperCase(); };
+            var g = { nomor: d.nomor_sertifikat || '', mulai: d.tanggal_mulai || '', akhir: d.tanggal_berakhir || d.tanggal_mulai || '', jp: d.durasi_jp || '',
+              terbit: d.tanggal_terbit || lokal.terbit || '', catatan: [], _sumber: {} };
+            var dariTeks = [], beda = [];
+            if (!g.nomor && lokal.nomor) { g.nomor = lokal.nomor; g._sumber.nomor = 'teks PDF'; dariTeks.push('nomor'); }
+            else if (g.nomor && lokal.nomor && rata(g.nomor) !== rata(lokal.nomor)) beda.push('nomor ' + lokal.nomor);
+            if (!g.mulai && lokal.mulai) { g.mulai = lokal.mulai; g.akhir = lokal.akhir || lokal.mulai; g._sumber.mulai = g._sumber.akhir = 'teks PDF'; dariTeks.push('tanggal'); }
+            else if (g.mulai && lokal.mulai && (g.mulai !== lokal.mulai || g.akhir !== (lokal.akhir || lokal.mulai)))
+              beda.push('tanggal ' + API.tglHari(lokal.mulai) + (lokal.akhir && lokal.akhir !== lokal.mulai ? ' – ' + API.tglHari(lokal.akhir) : ''));
+            if (!g.jp && lokal.jp) { g.jp = lokal.jp; g._sumber.jp = 'teks PDF'; dariTeks.push('JP'); if (lokal.satuan === 'jam') g.catatan.push('Tertulis ' + lokal.jp + ' jam (bukan JP)'); }
+            else if (g.jp && lokal.jp && +g.jp !== +lokal.jp) beda.push(lokal.jp + ' ' + (lokal.satuan || 'JP'));
+            if (d.satuan === 'jam' && d.durasi_jp) g.catatan.push('Tertulis ' + d.durasi_jp + ' jam (bukan JP)');
+            if (dariTeks.length) g.catatan.push('AI tidak menemukan ' + dariTeks.join(', ') + ' — diisi dari pembacaan teks');
+            if (beda.length) g.catatan.push('Pembacaan teks berbeda: ' + beda.join('; '));
+            if (d.catatan) g.catatan.push('AI: ' + d.catatan);
+            if (d.yakin && d.yakin !== 'tinggi') g.catatan.push('Keyakinan AI: ' + d.yakin);
+            if (d.failover) g.catatan.push(d.failover);
+            return g;
+          };
+          var tautan = function (id, teks) { return ' <button class="btn btn-teks btn-kecil" type="button" id="' + id + '" style="padding:0 4px;min-height:0;height:auto;white-space:normal;text-align:left;max-width:100%">' + teks + '</button>'; };
+          /** isi = { teks } atau { gambar: b64 JPEG }; lokal = hasil SertBaca.urai (boleh null) */
+          var bacaAi = function (isi, lokal, timpa, ulang) {
+            status('<span class="ms putar">progress_activity</span> ' + (isi.teks ? 'Membaca isi PDF dengan AI…' : 'Membaca gambar sertifikat dengan AI…'), 'info');
+            var kirim = isi.teks ? { teks: isi.teks } : { gambar: { mime: 'image/jpeg', b64: isi.gambar } };
+            return api('sertifikat.baca', kirim, { timeout: 90000 }).then(function (r) {
               if (!r.ok) {
-                var sisa = terapkan(lokal || {}, 'teks PDF', timpa);
-                status('<b>AI belum bisa membaca:</b> ' + e(r.message) + (sisa.diisi ? '<br>' + sisa.teks : ' Isi kolomnya manual.'), 'kuning');
+                var sisa = terapkan(lokal || {}, 'teks PDF', timpa), pesan = r.message;
+                // Apps Script 2.4.0 belum mengenal { teks } → menolak dengan pesan soal gambar; beri tahu penyebab sebenarnya
+                if (isi.teks && /harus JPG atau PNG/.test(pesan || '')) pesan = 'Apps Script belum diperbarui ke versi 2.4.1, jadi AI belum bisa membaca teks PDF.';
+                status('<b>AI tidak dipakai:</b> ' + e(pesan) + (sisa.diisi ? '<br>' + sisa.teks : ' Isi kolomnya manual.') + (ulang ? tautan('b-isi-ulang', 'Coba AI lagi') : ''), 'kuning');
+                var bU = $('#b-isi-ulang', m.isi); if (bU) bU.onclick = ulang;
                 return;
               }
-              var d = r.data, gab = {
-                nomor: d.nomor_sertifikat || (lokal && lokal.nomor) || '', mulai: d.tanggal_mulai, akhir: d.tanggal_berakhir || d.tanggal_mulai,
-                jp: d.durasi_jp, terbit: d.tanggal_terbit || (lokal && lokal.terbit) || '', catatan: []
-              };
-              if (d.satuan === 'jam' && d.durasi_jp) gab.catatan.push('Tertulis ' + d.durasi_jp + ' jam (bukan JP)');
-              if (d.catatan) gab.catatan.push('AI: ' + d.catatan);
-              if (d.yakin && d.yakin !== 'tinggi') gab.catatan.push('Keyakinan AI: ' + d.yakin);
-              var hs = terapkan(gab, 'AI (' + (d.model || d.penyedia || 'gambar') + ')', timpa);
-              status(hs.teks, hs.diisi ? 'hijau' : 'kuning');
+              var d = r.data, hs = terapkan(gabung(d, lokal), 'AI ' + (d.sumber === 'gambar' ? 'gambar' : 'teks') + ' (' + (d.model || d.penyedia || 'AI') + ')', timpa);
+              status(hs.teks + (isi.teks && ulang ? tautan('b-isi-gbr', 'Kurang tepat? Baca ulang dari gambar') : ''), hs.diisi ? 'hijau' : 'kuning');
+              var bG = $('#b-isi-gbr', m.isi); if (bG) bG.onclick = function () { ulang('gambar'); };
             });
           };
-          /** sumber: { b64 PDF } atau { gambar: b64 JPEG } ; timpa=true bila ditekan dari tombol */
-          var isiOtomatis = function (sumber, timpa, paksaAi) {
+          /** sumber: { b64 PDF } atau { gambar: b64 JPEG }; timpa=true bila ditekan dari tombol; cara='gambar' memaksa AI membaca gambar halaman 1 */
+          var isiOtomatis = function (sumber, timpa, cara) {
             if (sibukIsi) return Promise.resolve();
             sibukIsi = true; A.sibuk(bIsi, true);
             status('<span class="ms putar">progress_activity</span> Membaca PDF…', 'info');
-            var jalan = sumber.gambar ? lewatAi(sumber.gambar, null, timpa) : teksDariPdf(sumber.b64).then(function (teks) {
-              var h = window.SertBaca.urai(teks);
-              if (paksaAi || (!h.cukup && !h.mulai)) return gambarDariPdf(sumber.b64, 'baca').then(function (g) { return lewatAi(g.b64, h, timpa); });
-              var hs = terapkan(h, 'teks PDF', timpa);
-              status(hs.teks + ' <button class="btn btn-teks btn-kecil" type="button" id="b-isi-ai" style="padding:0 4px;min-height:0">Kurang tepat? Baca ulang dengan AI</button>', hs.diisi ? 'hijau' : 'kuning');
-              var bAi = $('#b-isi-ai', m.isi); if (bAi) bAi.onclick = function () { isiOtomatis(sumber, true, true); };
+            var ulang = function (c) { isiOtomatis(sumber, true, c === 'gambar' ? 'gambar' : cara); };
+            var jalan = sumber.gambar ? bacaAi({ gambar: sumber.gambar }, null, timpa, ulang) : teksDariPdf(sumber.b64).then(function (teks) {
+              var h = window.SertBaca.urai(teks);                       // cadangan bila AI mati/gagal, dan pengisi kolom yang tidak ditemukan AI
+              if (h.cukup && cara !== 'gambar') return bacaAi({ teks: window.SertBaca.rapikan(teks).substring(0, 9000) }, h, timpa, ulang);
+              return gambarDariPdf(sumber.b64, 'baca').then(function (g) { return bacaAi({ gambar: g.b64 }, h, timpa, ulang); });   // PDF pindaian
             });
             return jalan.catch(function (z) { status('<b>Gagal membaca PDF:</b> ' + e(z.message) + ' Isi kolomnya manual.', 'kuning'); })
               .then(function () { sibukIsi = false; A.sibuk(bIsi, false); });
