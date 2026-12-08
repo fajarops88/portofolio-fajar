@@ -394,7 +394,7 @@
   }
 
   window.API = { post: post, get: get, beacon: beacon, swr: swr, devId: devId, perangkat: perangkat, siap: siap,
-    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '2.4.3',
+    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '2.4.4',
     esc: esc, urlAman: urlAman, rupiah: rupiah, tgl: tgl, relatif: relatif, muatSkrip: muatSkrip, LIB: LIB,
     kompresGambar: kompresGambar, simpan: simpan, baca: baca, hapus: hapus, BULAN_PANJANG: BULAN_PANJANG,
     HARI: HARI, ymd: ymd, hariIniYmd: hariIniYmd, geserTgl: geserTgl, selisihHari: selisihHari, tglHari: tglHari,

@@ -15,6 +15,7 @@
  *   Daftar: lencana "Belum lengkap" + kolom yang kosong, KPI & filter, tombol "Tandai sudah diperiksa".
  *   Form: saklar "Sudah diperiksa" (kolom diperiksa = tanggal); simpan data belum lengkap → pilihan
  *   Lengkapi dulu / Simpan, tandai belum lengkap / Tandai sudah diperiksa & simpan.
+ * v2.4.4: tanggal kegiatan tidak tertulis → tanggal mulai & berakhir diisi tanggal terbit (bertanda "dari tanggal terbit").
  * v2.4.3: hitungan detik selama AI membaca; lama baca tampil di status; tombol "Buka pengaturan AI" juga saat semua penyedia gagal.
  * Semua isi dari server ditampilkan lewat esc() — tidak ada innerHTML dari data mentah.
  */
@@ -376,11 +377,11 @@
         '<p class="sert-isi-status" id="isi-status" aria-live="polite">' + (x.pdf_id ? 'Tekan <b>Isi otomatis dari PDF</b> agar AI membaca nama, penerbit, tahun, nomor, tanggal, dan JP dari PDF. Nama, penerbit, dan tahun yang sudah terisi tidak ditimpa.' : 'Pilih PDF dulu; nama, penerbit, tahun, nomor, tanggal, dan JP dibaca AI secara otomatis.') + '</p></div>' +
         A.bidang({ k: 'nomor_sertifikat', label: 'Nomor sertifikat', nilai: x.nomor_sertifikat, maks: 120, penuh: true, placeholder: 'mis. 3083/PAIMG-01/PUSBANGSDM/VIII/2026' }) +
         A.bidang({ k: 'tanggal_mulai', label: 'Tanggal mulai', tipe: 'date', nilai: x.tanggal_mulai }) +
-        A.bidang({ k: 'tanggal_berakhir', label: 'Tanggal berakhir', tipe: 'date', nilai: x.tanggal_berakhir, bantu: 'Kegiatan sehari: isi tanggal yang sama.' }) +
+        A.bidang({ k: 'tanggal_berakhir', label: 'Tanggal berakhir', tipe: 'date', nilai: x.tanggal_berakhir, bantu: 'Kegiatan sehari: isi tanggal yang sama. Tanggal kegiatan tidak tertulis: pakai tanggal terbit.' }) +
         A.bidang({ k: 'durasi_jp', label: 'Durasi (JP)', nilai: x.durasi_jp, maks: 4, placeholder: 'mis. 3', atribut: ' inputmode="numeric" pattern="[0-9]*"', bantu: 'Angka jam pelajaran saja.' }) +
         // v2.4.2: verifikasi
         A.bidang({ k: 'diperiksa', label: 'Sudah diperiksa', tipe: 'saklar', nilai: !!x.diperiksa, penuh: true,
-          bantu: 'Nyalakan bila kolom yang masih kosong memang tidak tercantum di sertifikat (mis. e-learning tanpa tanggal). Sertifikat yang lengkap tidak perlu ini.' + (x.diperiksa ? ' Ditandai ' + API.tglHari(x.diperiksa) + '.' : '') }) +
+          bantu: 'Nyalakan bila kolom yang masih kosong memang tidak tercantum di sertifikat (mis. sertifikat tanpa JP). Sertifikat yang lengkap tidak perlu ini.' + (x.diperiksa ? ' Ditandai ' + API.tglHari(x.diperiksa) + '.' : '') }) +
         '</div></form>',
         tombol: [{ teks: 'Batal' }, { teks: '<span class="ms">save</span>' + (baru ? 'Tambahkan' : 'Simpan'), kelas: 'btn-utama', aksi: function (mm) {
           if (sibukIsi) { toast('Tunggu sebentar, PDF masih dibaca.', 'info'); return false; }
@@ -426,6 +427,11 @@
           var terapkan = function (h, sumber, timpa) {
             var diisi = [], kosong = [], usul = [];
             usulan = {};
+            // v2.4.4: tanggal kegiatan tidak tertulis → tanggal mulai & berakhir = tanggal terbit (keputusan Fajar, 9 Des 2026)
+            if (!h.mulai && h.terbit) {
+              h = Object.assign({}, h, { mulai: h.terbit, akhir: h.terbit, _dariTerbit: true });
+              h._sumber = Object.assign({}, h._sumber || {}, { mulai: 'tanggal terbit', akhir: 'tanggal terbit' });
+            }
             // v2.4.2: nama, penerbit, tahun — diisi bila kosong; bila sudah ada dan berbeda → usulan (tidak pernah ditimpa)
             KOLOM_PUBLIK.forEach(function (k) {
               var inp = $('[name=' + k[0] + ']', fm), v = h[k[1]] === undefined || h[k[1]] === null ? '' : String(h[k[1]]).trim();
@@ -445,7 +451,7 @@
               tandai(inp, (h._sumber && h._sumber[k[1]]) || sumber.replace(/\s*\(.*\)\s*$/, ''));
             });
             var cat = (h.catatan || []).slice();
-            if (!h.mulai && h.terbit) cat = cat.filter(function (c) { return !/tanggal terbit/i.test(c); }).concat(['Tanggal kegiatan tidak tertulis; tanggal terbit ' + API.tglHari(h.terbit) + ' — tanggal dibiarkan kosong']);
+            if (h._dariTerbit) cat = cat.filter(function (c) { return !/tanggal terbit/i.test(c); }).concat(['Tanggal kegiatan tidak tertulis — tanggal mulai & berakhir diisi tanggal terbit (' + API.tglHari(h.terbit) + ')']);
             var teks = diisi.length ? '<b>Terisi dari ' + e(sumber) + ':</b> ' + e(diisi.join(', ')) + '. Periksa sebelum menyimpan.' : '<b>Tidak ada yang bisa diisi dari ' + e(sumber) + '.</b> Isi manual bila perlu.';
             if (kosong.length && diisi.length) teks += ' Tidak tertulis / tidak terbaca: ' + e(kosong.join(', ')) + '.';
             if (cat.length) teks += '<br><span class="ms" style="font-size:15px;vertical-align:-3px">info</span> ' + cat.map(e).join(' · ');
