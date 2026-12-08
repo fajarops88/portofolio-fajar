@@ -15,6 +15,7 @@
  *   Daftar: lencana "Belum lengkap" + kolom yang kosong, KPI & filter, tombol "Tandai sudah diperiksa".
  *   Form: saklar "Sudah diperiksa" (kolom diperiksa = tanggal); simpan data belum lengkap → pilihan
  *   Lengkapi dulu / Simpan, tandai belum lengkap / Tandai sudah diperiksa & simpan.
+ * v2.4.3: hitungan detik selama AI membaca; lama baca tampil di status; tombol "Buka pengaturan AI" juga saat semua penyedia gagal.
  * Semua isi dari server ditampilkan lewat esc() — tidak ada innerHTML dari data mentah.
  */
 (function () {
@@ -480,23 +481,27 @@
           var tautan = function (id, teks) { return ' <button class="btn btn-teks btn-kecil" type="button" id="' + id + '" style="padding:0 4px;min-height:0;height:auto;white-space:normal;text-align:left;max-width:100%">' + teks + '</button>'; };
           /** isi = { teks } atau { gambar: b64 JPEG }; lokal = hasil SertBaca.urai (boleh null) */
           var bacaAi = function (isi, lokal, timpa, ulang) {
-            status('<span class="ms putar">progress_activity</span> ' + (isi.teks ? 'Membaca isi PDF dengan AI…' : 'Membaca gambar sertifikat dengan AI…'), 'info');
+            // v2.4.3: hitungan detik supaya terlihat AI masih bekerja (penyedia yang sedang penuh bisa lambat)
+            var t0 = Date.now(), detik = function () { return Math.round((Date.now() - t0) / 1000); };
+            status('<span class="ms putar">progress_activity</span> ' + (isi.teks ? 'Membaca isi PDF dengan AI…' : 'Membaca gambar sertifikat dengan AI…') + ' <span id="isi-detik">0</span> dtk', 'info');
+            var jam = setInterval(function () { var d = $('#isi-detik', m.isi); if (d) d.textContent = detik(); else clearInterval(jam); }, 1000);
             var kirim = isi.teks ? { teks: isi.teks } : { gambar: { mime: 'image/jpeg', b64: isi.gambar } };
             return api('sertifikat.baca', kirim, { timeout: 90000 }).then(function (r) {
+              clearInterval(jam);
               if (!r.ok) {
                 var sisa = terapkan(lokal || {}, 'teks PDF', timpa), pesan = r.message;
                 // Apps Script 2.4.0 belum mengenal { teks } → menolak dengan pesan soal gambar; beri tahu penyebab sebenarnya
                 if (isi.teks && /harus JPG atau PNG/.test(pesan || '')) pesan = 'Apps Script belum diperbarui ke versi terbaru (2.4.2), jadi AI belum bisa membaca teks PDF.';
-                status('<b>AI tidak dipakai:</b> ' + e(pesan) + (sisa.diisi ? '<br>' + sisa.teks : ' Isi kolomnya manual.') + (ulang ? tautan('b-isi-ulang', 'Coba AI lagi') : '') +
-                  (/^(AI_MATI|AI_KUNCI|AI_GAMBAR|KUOTA)$/.test(r.code || '') ? tautan('b-ke-ai', 'Buka pengaturan AI') : ''), 'kuning');
+                status('<b>AI tidak dipakai</b> (' + detik() + ' dtk): ' + e(pesan) + (sisa.diisi ? '<br>' + sisa.teks : ' Isi kolomnya manual.') + (ulang ? tautan('b-isi-ulang', 'Coba AI lagi') : '') +
+                  (/^(AI_MATI|AI_KUNCI|AI_GAMBAR|KUOTA|AI)$/.test(r.code || '') ? tautan('b-ke-ai', 'Buka pengaturan AI') : ''), 'kuning');
                 var bK = $('#b-ke-ai', m.isi); if (bK) bK.onclick = bukaAturAi;
                 var bU = $('#b-isi-ulang', m.isi); if (bU) bU.onclick = ulang;
                 return;
               }
-              var d = r.data, hs = terapkan(gabung(d, lokal), 'AI ' + (d.sumber === 'gambar' ? 'gambar' : 'teks') + ' (' + (d.model || d.penyedia || 'AI') + ')', timpa);
+              var d = r.data, hs = terapkan(gabung(d, lokal), 'AI ' + (d.sumber === 'gambar' ? 'gambar' : 'teks') + ' (' + (d.model || d.penyedia || 'AI') + ', ' + detik() + ' dtk)', timpa);
               status(hs.teks + (isi.teks && ulang ? tautan('b-isi-gbr', 'Kurang tepat? Baca ulang dari gambar') : ''), hs.diisi ? 'hijau' : 'kuning');
               var bG = $('#b-isi-gbr', m.isi); if (bG) bG.onclick = function () { ulang('gambar'); };
-            });
+            }, function (z) { clearInterval(jam); throw z; });
           };
           /** sumber: { b64 PDF } atau { gambar: b64 JPEG }; timpa=true bila ditekan dari tombol; cara='gambar' memaksa AI membaca gambar halaman 1 */
           var isiOtomatis = function (sumber, timpa, cara) {
