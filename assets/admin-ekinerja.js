@@ -9,6 +9,7 @@
  *   5. Dokumen Dinas   — v2.2.0: nota dinas, notula, laporan, narasi capaian dari catatan & SKP (assets/admin-dokumen.js).
  *                        v2.2.1: alur mengikuti Kinerio + dikte suara + asisten AI di semua jenis dokumen.
  *                        Tombol "Buat dokumen" di Catatan Harian (per catatan & sesuai saringan) dan di Rekap SKP.
+ *                        v2.5.0: #/kinerja/dokumen/webinar/<id sertifikat> membuka Laporan Hasil Webinar (tombol di menu Sertifikat).
  * Situs publik tetap hanya menerima tanggal, kegiatan, uraian, dan foto dari catatan yang diaktifkan.
  * SKP, kaitan, bukti, dan catatan pribadi hanya ada di dashboard ini.
  * Memakai bantuan bersama dari admin-rekam.js (A.rekam). Semua isi server ditampilkan lewat esc().
@@ -236,6 +237,10 @@
   A.MODUL.kinerja = { judul: 'Kinerja Harian', ikon: 'task_alt', render: function (el, param) {
     var gen = ++GENERASI;
     var st = { tab: TAB.some(function (t) { return t[0] === (param && param[0]); }) ? param[0] : 'catatan', f: { cari: '', bulan: '', status: '', skp: '' }, n: R.PER_HAL };
+    if (param && param[0] === 'dokumen' && param[1] === 'webinar') {   // v2.5.0: dari tombol "Buat laporan webinar" di menu Sertifikat
+      st.dokAwal = { jenis: 'webinar', sertifikat_id: decodeURIComponent(param[2] || '') };
+      history.replaceState(null, '', '#/kinerja/dokumen');
+    }
     /** callback async hanya menggambar ulang bila pengguna masih di modul & tab yang sama */
     var aktif = function (t) { return gen === GENERASI && A.S.rute === 'kinerja' && (!t || st.tab === t); };
     var bukaTab = function (t) { st.tab = t; history.replaceState(null, '', '#/kinerja' + (t === 'catatan' ? '' : '/' + t)); gambar(); };

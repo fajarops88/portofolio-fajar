@@ -59,6 +59,7 @@
     return '<div class="panel kpi' + (sorot ? ' sorot' : '') + '"><div class="atas">' + e(label) + '<span class="ms">' + ikon + '</span></div><b>' + nilai + '</b><small>' + ket + '</small></div>';
   }
   function saklarItem(r) { return '<label class="saklar" title="Tampil di landing page"><input type="checkbox" data-tampil' + (r.tampil === 'Ya' ? ' checked' : '') + ' aria-label="Tampilkan di situs"><span></span></label>'; }
+  var POLA_WEBINAR = /webinar|seminar|talk\s?show|kuliah\s+umum/i;   // v2.5.0: sama dengan WEB_POLA di 17_Webinar.gs
   function tombolMini(attr, ikon, label, merah) { return '<button class="btn btn-ikon mini' + (merah ? ' merah' : '') + '" type="button" ' + attr + ' aria-label="' + e(label) + '" title="' + e(label) + '"><span class="ms">' + ikon + '</span></button>'; }
   function cocokCari(r, q) { return !q || JSON.stringify(r).toLowerCase().indexOf(q.toLowerCase()) > -1; }
   function bulanTahun(s) { var m = String(s || '').match(/^(\d{4})-(\d{2})/); return m ? API.BULAN_PANJANG[+m[2] - 1] + ' ' + m[1] : ''; }
@@ -299,6 +300,8 @@
       // v2.4.2: "Tandai sudah diperiksa" langsung dari daftar (kolom kosong memang tidak tercantum di sertifikat)
       var dEl = $('#daftar', el);
       if (dEl) dEl.addEventListener('click', function (ev) {
+        var lw = ev.target.closest('[data-lapweb]');                       // v2.5.0 → Kinerja Harian → Dokumen Dinas → Laporan Hasil Webinar
+        if (lw) { location.hash = '#/kinerja/dokumen/webinar/' + encodeURIComponent(lw.closest('.item').dataset.id); return; }
         var b = ev.target.closest('[data-periksa]'); if (!b) return;
         var it = b.closest('.item'), r = (A.S.cache.konten.Sertifikat || []).filter(function (z) { return z.id === it.dataset.id; })[0]; if (!r) return;
         A.sibuk(b, true);
@@ -317,6 +320,7 @@
         (pp ? '<span class="lencana kuning" title="Kosong: ' + e(kurang.join(', ')) + '">Belum lengkap</span>' : kurang.length ? '<span class="lencana ' + (r.diperiksa_oleh === 'AI' ? 'biru' : 'abu') + '" title="Diperiksa ' + (r.diperiksa_oleh === 'AI' ? 'oleh AI ' : '') + e(API.tglHari(r.diperiksa)) + ' — kosong karena tidak tercantum: ' + e(kurang.join(', ')) + '">' + (r.diperiksa_oleh === 'AI' ? 'Diperiksa AI' : 'Diperiksa') + '</span>' : '') +
         (!r.url_gambar ? '<span class="lencana oranye">Belum bergambar</span>' : '') + (r.pdf_id && r.pdf_privat !== 'Ya' ? '<span class="lencana kuning" title="PDF masih bisa dibuka siapa pun yang punya link-nya (diatur situs lama)">PDF publik</span>' : '') +
         (pp ? tombolMini('data-periksa', 'task_alt', 'Tandai sudah diperiksa (kolom kosong memang tidak tercantum di sertifikat)') : '') +
+        (POLA_WEBINAR.test(r.nama || '') ? tombolMini('data-lapweb', 'co_present', 'Buat laporan hasil webinar dari sertifikat ini') : '') +   // v2.5.0
         saklarItem(r) + (r.pdf_id ? '<a class="btn btn-ikon mini" href="https://drive.google.com/file/d/' + e(r.pdf_id) + '/view" target="_blank" rel="noopener" aria-label="Buka PDF" title="Buka PDF (hanya Anda)"><span class="ms">picture_as_pdf</span></a>' + tombolMini('data-gambar', 'autorenew', 'Buat ulang gambar dari PDF') : '') +
         tombolMini('data-ubah', 'edit', 'Ubah') + tombolMini('data-hapus', 'delete', 'Hapus', true) + '</span></div>';
     };
