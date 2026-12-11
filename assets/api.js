@@ -34,7 +34,7 @@
   var NETRAL = { batch: 1, 'pub.track': 1, 'pub.drain': 1, 'pub.content': 1, 'pub.artikel': 1, 'pub.testiInfo': 1, 'ai.bantu': 1, 'ai.tes': 1, 'ai.model': 1, 'ai.uji': 1,
     'wa.perangkat': 1, 'wa.tes': 1, 'email.tes': 1, 'wa.validasi': 1, 'wa.sasaran': 1, 'sertifikat.pdf': 1, 'tagihan.kwitansi': 1, 'tagihan.calon': 1,
     'reminder.pratinjau': 1, 'crm.ekspor': 1, 'migrasi.pindai': 1, 'klien.tagihanSaya': 1, 'klien.kwitansi': 1, 'kwitansi.verify': 1,
-    'dok.unduh': 1, 'dok.rapikan': 1, 'dok.draf': 1, 'cv.unduh': 1, 'sertifikat.baca': 1, 'dok.materi.lihat': 1 };
+    'dok.unduh': 1, 'dok.rapikan': 1, 'dok.draf': 1, 'cv.unduh': 1, 'sertifikat.baca': 1, 'dok.materi.lihat': 1, 'dok.muat': 1 };   // v2.6.0: + dok.muat
   var TOLAK_BATCH = {};                 // server lama menolak aksi ini di batch → kirim sendiri
   var SEGAR = 30000, MAKS = 15 * 60000, ULANG = [600, 1300];
   var C = {}, epoch = 0, antre = null;
@@ -394,7 +394,7 @@
   }
 
   window.API = { post: post, get: get, beacon: beacon, swr: swr, devId: devId, perangkat: perangkat, siap: siap,
-    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '2.5.0',
+    prefetch: prefetch, hangatkan: hangatkan, pulihkan: pulihkan, bersihkan: bersihkan, hitung: hitung, versi: '2.6.0',
     esc: esc, urlAman: urlAman, rupiah: rupiah, tgl: tgl, relatif: relatif, muatSkrip: muatSkrip, LIB: LIB,
     kompresGambar: kompresGambar, simpan: simpan, baca: baca, hapus: hapus, BULAN_PANJANG: BULAN_PANJANG,
     HARI: HARI, ymd: ymd, hariIniYmd: hariIniYmd, geserTgl: geserTgl, selisihHari: selisihHari, tglHari: tglHari,

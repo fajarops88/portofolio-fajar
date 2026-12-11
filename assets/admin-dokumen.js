@@ -14,6 +14,11 @@
  *   - v2.5.0: jenis "Laporan Hasil Webinar" — pilih sertifikat (identitas kegiatan diambil dari data Sertifikat), unggah materi
  *       (PDF/Word/PowerPoint/teks; teksnya diambil di browser lewat admin-materi.js), pilih landasan hukum dari daftar yang
  *       disimpan sendiri, lalu asisten AI menulis uraian HANYA dari materi. Dasar hukum yang disebut materi hanya usulan.
+ *   - v2.6.0: semua dokumen bisa diedit dari Riwayat (tombol Edit → pratinjau berisi isian tersimpan → Simpan perubahan membuat
+ *       ulang PDF & Word di riwayat yang sama; dokumen lama: isian disusun ulang + uraian diambil dari berkas Word lamanya).
+ *       Laporan webinar: tanda "Belum/Sudah ada laporan" per sertifikat (dihitung server), satu sertifikat satu laporan,
+ *       landasan dipilih/diketik per laporan (yang baru masuk daftar bertanda "belum diverifikasi"), catatan Kinerja Harian
+ *       + SKP opsional, kolase foto dokumentasi catatan dilampirkan di halaman terakhir.
  *   - Semua isi dari server ditampilkan lewat esc() / .value / .textContent (tidak pernah sebagai HTML).
  * Dipanggil admin-ekinerja.js lewat A.dokumen.render(wadah, opsi).
  */
@@ -105,6 +110,16 @@
       '.dk-unggah-status{margin-top:10px;font-size:13px} .dk-unggah-status:empty{display:none} .dk-unggah-status p{margin:4px 0;overflow-wrap:anywhere}',
       '.dk-lh{display:flex;flex-direction:column;gap:8px}',
       '.dk-lh-materi{border-top:1px dashed var(--garis);padding-top:10px;margin-top:4px}',
+      /* v2.6.0: edit dari riwayat, status laporan webinar, landasan per laporan, foto dokumentasi */
+      '.dk-edit{margin-bottom:14px;align-items:flex-start} .dk-edit .btn{margin-top:6px}',
+      '.dk-lh-item{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap} .dk-lh-item .dk-cek{flex:1 1 260px;min-width:0} .dk-lh-item .dk-cek span{overflow-wrap:anywhere}',
+      '.dk-lh-item .lencana{flex-shrink:0} .dk-lh-item .btn{flex-shrink:0}',
+      '.dk-lh-baru{display:flex;flex-direction:column;gap:6px;margin-top:8px} .dk-lh-baru:empty{display:none} .dk-lh-baru p{margin:0;font-size:13px;overflow-wrap:anywhere}',
+      '.dk-foto{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-top:12px} .dk-foto img{max-width:220px;max-height:160px;width:auto;height:auto;border-radius:8px;border:1px solid var(--garis);background:#fff;object-fit:contain}',
+      '.dk-foto .dk-cek{flex:1 1 240px}',
+      '.dk-lampiran{margin-top:22px;padding-top:14px;border-top:1px dashed #C9D3E6;text-align:center} .dk-lampiran b{display:block;margin-bottom:8px;font-size:13.5px}',
+      '.dk-lampiran img{max-width:100%;max-height:420px;border-radius:4px;border:1px solid #E3E8F2}',
+      '.dk-ringkas-lap{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}',
       '@media(max-width:639px){.dk-sert{grid-template-columns:1fr;gap:2px}.dk-sert dd{margin-bottom:6px}.dk-mat{flex-wrap:wrap}.dk-mat .ujung{width:100%;justify-content:flex-end}.dk-unggah .btn{flex:1 1 auto}}',
       '@media(max-width:639px){.dk-kertas{padding:18px 14px}.dk-baris{grid-template-columns:1fr;gap:0}.dk-baris .titik{display:none}.dk-baris label{padding-top:0;font-weight:600}.dk-kaki{justify-content:stretch}.dk-kaki .btn{flex:1 1 auto}.dk-langkah .ujung{margin-left:0;width:100%}.dk-langkah .ujung .btn{width:100%}}'
     ].join('\n');
@@ -144,7 +159,9 @@
     });
   }
   function muatRiwayat(paksa) {
-    return api('dok.riwayat', paksa ? { _fresh: true } : {}).then(function (r) { if (r.ok) D.riwayat = r.data.riwayat; return D.riwayat || []; });
+    var j = api('dok.riwayat', paksa ? { _fresh: true } : {}).then(function (r) { if (r.ok) D.riwayat = r.data.riwayat; if (D.riwayatJanji === j) D.riwayatJanji = null; return D.riwayat || []; });
+    D.riwayatJanji = j;                                                // v2.6.0: beranda menunggu muat ulang yang sedang berjalan
+    return j;
   }
   /** v2.5.0: daftar sertifikat + materi webinar */
   function muatWeb(paksa) {
@@ -265,7 +282,8 @@
     opsi = opsi || {};
     var aktif = opsi.aktif || function () { return true; };
     var st = { jenis: '', isian: {}, pilih: {}, sumber: undefined, oto: {}, susun: null, nilai: null, dibuat: null, awal: opsi.awal || null,
-      webSert: '', webSemua: false, webLh: {} };                                // v2.5.0: sertifikat, saringan, landasan yang tidak dicentang
+      webSert: '', webSemua: false,                                             // v2.5.0: sertifikat, saringan
+      webLhPilih: {}, edit: null, sisa: null, isianTerakhir: null };            // v2.6.0: landasan dicentang (teks → true), dokumen yang diedit, nilai pratinjau sebelumnya
     w.innerHTML = '<div class="skeleton" style="height:140px;margin-bottom:16px"></div><div class="skeleton" style="height:240px"></div>';
 
     Promise.all([muatInfo(), muatRiwayat()]).then(function () {
@@ -344,8 +362,16 @@
     }
 
     /* ---------------- 1. BERANDA: pilih jenis + riwayat + pengaturan ---------------- */
+    /** keluar mode edit. Edit yang dibuka dari Riwayat membawa isiannya sendiri → dibuang agar dokumen baru tidak ikut terisi.
+     *  Mode edit otomatis sesudah dokumen baru disimpan (baru: true) → isian & catatan pilihan Anda tetap. */
+    function keluarEdit() {
+      if (!st.edit) return;
+      if (!st.edit.baru) { delete st.isian[st.edit.jenis]; st.pilih = {}; st.pemilih = null; st.sumber = undefined; st.webLhPilih = {}; }
+      st.edit = null; st.sisa = null;
+    }
     function beranda() {
       hentikanDikte();
+      keluarEdit();
       var I = D.info, nPilih = Object.keys(st.pilih).length;
       w.innerHTML = '<div class="info-kotak kuning dk-peringatan"><span class="ms">shield</span><span><b>Jangan memasukkan isi dokumen rahasia.</b> Teks dokumen disimpan sebagai berkas PDF & Word privat di Google Drive Anda. Bila Anda memakai asisten AI, kalimatnya dikirim ke penyedia AI pihak ketiga (tautan, email, NIP, dan nomor telepon disamarkan dulu). Dikte suara memakai pengenal suara bawaan browser. NIP tidak disimpan.</span></div>' +
         '<div data-ai-status class="dk-ai-status"></div>' +
@@ -353,12 +379,17 @@
         '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">edit_document</span>Dokumen dari catatan</h2><p>Isinya hanya dari catatan & isian Anda, tidak dikarang. Bagian yang belum ada ditandai <b>' + e(KOSONG) + '</b>. Hasilnya bisa disalin, diunduh Word, atau disimpan PDF.</p></div></div><div class="dk-jenis-grid">' +
         I.urut.map(function (j) {
           return '<button type="button" class="dk-jenis" data-jenis="' + e(j) + '"><span class="ms">' + IKON[j] + '</span><b>' + e(I.jenis[j].label) + '</b><small>' + e(KET[j]) + '</small>' +
-            (I.jenis[j].sementara ? '<span class="lencana kuning">Susunan sementara</span>' : '') + (!I.template[j] ? '<span class="lencana merah">Template belum ada</span>' : '') + '</button>';
+            (I.jenis[j].sementara ? '<span class="lencana kuning">Susunan sementara</span>' : '') + (!I.template[j] ? '<span class="lencana merah">Template belum ada</span>' : '') +
+            (j === 'webinar' && I.webinar_belum ? '<span class="lencana kuning">' + I.webinar_belum + ' sertifikat belum ada laporan</span>' : '') + '</button>';
         }).join('') + '</div></section>' +
-        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">history</span>Riwayat dokumen</h2><p>PDF dan Word tersimpan privat di folder Google Drive "Dokumen-Dinas".</p></div></div><div id="dk-riwayat"></div></section>' +
+        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">history</span>Riwayat dokumen</h2><p>PDF dan Word tersimpan privat di folder Google Drive "Dokumen-Dinas". Tekan <b>Edit</b> untuk mengubah isi dokumen; PDF dan Word-nya dibuat ulang.</p></div></div>' +
+        (I.edit_siap === false ? '<div class="info-kotak kuning" style="margin-bottom:12px"><span class="ms">build</span><span>Fitur edit dokumen butuh satu langkah lagi: buka <b>editor Apps Script</b> → jalankan <b>setupAppEnvironment</b> sekali (versi 2.6.0), lalu muat ulang halaman ini.</span></div>' : '') +
+        '<div id="dk-riwayat"></div></section>' +
         '<section class="panel"><details class="dk-atur" id="dk-atur"><summary><span class="ms">tune</span>Pengaturan dokumen: profil, template, bukti otomatis, dasar hukum webinar</summary><div id="dk-atur-isi"></div></details></section>';
       $$('[data-jenis]', w).forEach(function (b) { b.onclick = function () { bukaForm(b.getAttribute('data-jenis')); }; });
-      gambarRiwayat($('#dk-riwayat', w));
+      var boxR = $('#dk-riwayat', w);
+      if (D.riwayat) gambarRiwayat(boxR); else boxR.innerHTML = A.kosong('hourglass_empty', 'Memuat riwayat…');
+      if (D.riwayatJanji || !D.riwayat) (D.riwayatJanji || muatRiwayat()).then(function () { if (aktif() && document.body.contains(boxR)) gambarRiwayat(boxR); });
       $('#dk-atur', w).addEventListener('toggle', function () { if (this.open && !$('#dk-atur-isi', w).childElementCount) gambarPengaturan($('#dk-atur-isi', w)); });
       gambarStatusAi();
     }
@@ -369,13 +400,17 @@
       box.innerHTML = '<div class="daftar-item">' + l.slice(0, 60).map(function (r) {
         return '<div class="item" data-rid="' + e(r.id) + '"><span class="gambar" style="width:44px;height:44px"><span class="ms">' + (IKON[r.jenis] || 'description') + '</span></span>' +
           '<span class="badan"><b>' + e(r.judul || r.label) + '</b><small>' + e(r.label + ' · ' + tglPendek(r.tanggal) + (r.nomor ? ' · No. ' + r.nomor : '') + (r.jumlah_catatan ? ' · ' + r.jumlah_catatan + ' catatan' : '')) + '</small>' +
-          (r.jumlah_bukti ? '<span class="ek-lencana"><span class="lencana hijau">Bukti ' + r.jumlah_bukti + ' catatan</span></span>' : '') + '</span>' +
-          '<span class="ujung"><button class="btn btn-garis btn-kecil" type="button" data-unduh="pdf"><span class="ms">picture_as_pdf</span>PDF</button><button class="btn btn-garis btn-kecil" type="button" data-unduh="docx"><span class="ms">description</span>Word</button>' +
+          ((r.jumlah_bukti || r.diubah || r.foto) ? '<span class="ek-lencana">' + (r.jumlah_bukti ? '<span class="lencana hijau">Bukti ' + r.jumlah_bukti + ' catatan</span>' : '') +
+            (r.diubah ? '<span class="lencana biru">Diubah ' + e(tglPendek(String(r.diubah).slice(0, 10))) + '</span>' : '') + (r.foto ? '<span class="lencana abu">Foto</span>' : '') + '</span>' : '') + '</span>' +
+          '<span class="ujung"><button class="btn btn-garis btn-kecil" type="button" data-edit title="Ubah isi dokumen; PDF dan Word dibuat ulang"><span class="ms">edit</span>Edit</button>' +
+          '<button class="btn btn-garis btn-kecil" type="button" data-unduh="pdf"><span class="ms">picture_as_pdf</span>PDF</button><button class="btn btn-garis btn-kecil" type="button" data-unduh="docx"><span class="ms">description</span>Word</button>' +
           '<button class="btn btn-ikon mini merah" type="button" data-hapus aria-label="Hapus dokumen" title="Hapus dokumen"><span class="ms">delete</span></button></span></div>';
       }).join('') + '</div>' + (l.length > 60 ? '<p style="font-size:13px;color:var(--abu);margin-top:10px">Menampilkan 60 dari ' + l.length + ' dokumen.</p>' : '');
       box.onclick = function (ev) {
         var it = ev.target.closest('[data-rid]'); if (!it) return;
         var id = it.getAttribute('data-rid'), r = l.filter(function (z) { return z.id === id; })[0];
+        var ed = ev.target.closest('[data-edit]');
+        if (ed) return bukaEdit(id, ed);                                   // v2.6.0
         var u = ev.target.closest('[data-unduh]');
         if (u) {
           A.sibuk(u, true);
@@ -412,12 +447,13 @@
         '<p style="font-size:13px;color:var(--abu-2);margin-bottom:6px">Template bawaan mengikuti contoh resmi (Arial 12, margin 2,54 cm; nota dinas folio, lainnya A4). Ubah tampilannya langsung di Google Docs, tetapi biarkan placeholder seperti <code>{{hal}}</code> tetap ada. Untuk memakai dokumen Anda sendiri, tempel tautannya.</p>' +
         I.urut.map(function (j) {
           var t = I.template[j];
-          return '<div class="dk-tpl" data-tj="' + e(j) + '"><span class="nama"><b>' + e(I.jenis[j].label) + '</b><small>' + (t ? e(t.judul + ' · versi ' + t.versi) : 'Belum ada template') + '</small></span>' +
+          return '<div class="dk-tpl" data-tj="' + e(j) + '"><span class="nama"><b>' + e(I.jenis[j].label) + '</b><small>' + (t ? e(t.judul + ' · versi ' + t.versi) : 'Belum ada template') + '</small>' +
+            (t && t.usang ? '<span class="lencana kuning">Tata letak lama: tekan Buat ulang bawaan</span>' : '') + '</span>' +
             (t ? '<a class="btn btn-garis btn-kecil" href="' + e(t.url) + '" target="_blank" rel="noopener"><span class="ms">open_in_new</span>Buka di Google Docs</a>' : '') +
             '<button class="btn btn-garis btn-kecil" type="button" data-tganti><span class="ms">swap_horiz</span>Pakai dokumen saya</button>' +
             '<button class="btn btn-garis btn-kecil" type="button" data-tbawaan><span class="ms">restart_alt</span>Buat ulang bawaan</button></div>' +
             '<details style="margin:-4px 0 6px"><summary style="font-size:12.5px;color:var(--abu);cursor:pointer">Placeholder ' + e(I.jenis[j].label) + '</summary><div class="dk-pl">' +
-            I.kolom[j].map(function (k) { return e('{{' + k[0] + '}}') + ' = ' + e(k[1]) + (k[2] ? ' (multi-baris)' : ''); }).join('<br>') + '</div></details>';
+            I.kolom[j].concat((I.khusus || {})[j] || []).map(function (k) { return e('{{' + k[0] + '}}') + ' = ' + e(k[1]) + (k[2] ? ' (multi-baris)' : ''); }).join('<br>') + '</div></details>';
         }).join('');
       $('#dk-profil', box).onsubmit = function (ev) {
         ev.preventDefault();
@@ -430,7 +466,7 @@
       };
       $('[data-lh-simpan]', box).onclick = function () {
         var b = this; A.sibuk(b, true);
-        simpanLandasan($('[name=lh_daftar]', box)).then(function (ok) { A.sibuk(b, false); if (ok && aktif()) $('[name=lh_daftar]', box).value = (D.info.landasan || []).join('\n'); });
+        simpanLandasan($('[name=lh_daftar]', box)).then(function (ok) { A.sibuk(b, false); if (ok && aktif()) $('[name=lh_daftar]', box).value = teksDaftarLh(); });
       };
       $('[name=bukti_otomatis]', box).onchange = function () {
         var cb = this, on = cb.checked;
@@ -469,9 +505,54 @@
     }
 
     /* ---------------- 2. FORMULIR ---------------- */
+    /* ---------------- v2.6.0: EDIT DARI RIWAYAT ---------------- */
+    function htmlEdit() {
+      if (!st.edit) return '';
+      return '<div class="info-kotak dk-edit"><span class="ms">edit_document</span><span><b>Mode edit: ' + e(st.edit.judul || '') + '</b><br>' +
+        'Menyimpan membuat ulang PDF dan Word dokumen ini di riwayat yang sama; berkas versi sebelumnya dipindah ke sampah Google Drive. Perubahan yang dibuat langsung di Google Docs tidak ikut.' +
+        '<br><button class="btn btn-garis btn-kecil" type="button" data-batal-edit><span class="ms">close</span>Selesai / batalkan edit</button></span></div>';
+    }
+    function pasangEditBar() { var b = $('[data-batal-edit]', w); if (b) b.onclick = function () { simpanIsian(); beranda(); }; }
+    /** buka dokumen dari riwayat untuk diedit: isian tersimpan → pratinjau; dokumen lama → disusun ulang (+ uraian dari Word lama) */
+    function bukaEdit(id, b) {
+      if (!id) return;
+      hentikanDikte();
+      if (b) A.sibuk(b, true);
+      api('dok.muat', { id: id }, { timeout: 120000 }).then(function (r) {
+        if (b) A.sibuk(b, false);
+        if (!aktif()) return;
+        if (!r.ok) {
+          if (r.code === 'SETUP') return toast('Fitur edit butuh satu langkah lagi: jalankan setupAppEnvironment (versi 2.6.0) di editor Apps Script.', 'galat');
+          if (r.code === 'NOT_FOUND' && /Aksi tidak dikenal/.test(r.message || '')) return toast('Apps Script belum diperbarui ke versi 2.6.0. Tempel berkas Apps Script terbaru lalu buat versi deployment baru.', 'galat');
+          return toast(r.message, 'galat');
+        }
+        var x = r.data, j = x.riwayat.jenis, R = x.susun, cat = (R && R.catatan_ids) || [];
+        keluarEdit();
+        st.edit = { id: x.riwayat.id, jenis: j, judul: x.riwayat.judul || x.riwayat.label, sertifikat_id: String(x.riwayat.sertifikat_id || ''), lama: x.mode === 'lama' };
+        st.jenis = j; st.isian[j] = x.isian || {}; st.isianTerakhir = x.isian || {};
+        st.pilih = {}; cat.forEach(function (c) { st.pilih[c] = 1; });
+        var xi = st.isian[j];
+        st.pemilih = xi.rentang_dari && xi.rentang_sampai ? { dari: xi.rentang_dari, sampai: xi.rentang_sampai, skp: '' } : null;
+        st.sumber = j === 'notula' ? (cat[0] || '') : undefined; st.oto = {}; st.sisa = null;
+        if (j === 'webinar') {
+          st.webSert = String(xi.sertifikat_id || (R && R.sertifikat_id) || st.edit.sertifikat_id); st.webSemua = false; st.webLhPilih = {};
+          (xi.landasan_pilih || []).forEach(function (t) { st.webLhPilih[kunciLh(t)] = 1; });
+        }
+        if (R) { st.susun = R; st.nilai = JSON.parse(JSON.stringify(R.nilai)); st.dibuat = null; st.bukti = !!D.info.bukti_otomatis; pratinjau(); window.scrollTo(0, 0); }
+        else { toast((x.info || []).join(' '), 'info'); bukaForm(j); }
+      });
+    }
+    /** isian formulir yang disimpan bersama dokumen (untuk edit berikutnya). NIP tidak pernah ikut. */
+    function isianSimpan(jenis) {
+      var o = {}, src = st.isianTerakhir || st.isian[jenis] || {};
+      Object.keys(src).forEach(function (k) { if (k !== 'nip' && k.indexOf('dk_') !== 0 && k.indexOf('p_') !== 0) o[k] = src[k]; });
+      return o;
+    }
+
     function bukaForm(jenis) {
       hentikanDikte();
       if (jenis === 'webinar') return bukaWebinar();                     // v2.5.0
+      if (st.nilai && st.jenis === jenis) st.sisa = { jenis: jenis, nilai: st.nilai };   // v2.6.0: uraian pratinjau dipertahankan bila isian kosong
       st.jenis = jenis; st.susun = null; st.nilai = null; st.dibuat = null;
       var I = D.info, P = I.profil, x = st.isian[jenis] || {}, hari = hariIni(), skpList = opsi.skp || [];
       var nilai = function (k, def) { return x[k] !== undefined ? x[k] : def; };
@@ -543,8 +624,9 @@
       var pakaiCatatan = jenis === 'nota' || jenis === 'laporan';
       var judulPemilih = jenis === 'nota' ? 'Atau ambil poin dari catatan' : 'Catatan yang dipakai';
       var ketPemilih = jenis === 'nota' ? 'Poin catatan terpilih ditambahkan setelah isi pokok, dikelompokkan per RHK.' : 'Pilih catatan pada rentang tanggal. Poin dikelompokkan per RHK; catatan tanpa SKP ditandai.';
-      w.innerHTML = '<div class="dk-langkah"><button class="btn btn-garis btn-kecil" type="button" id="dk-kembali"><span class="ms">arrow_back</span>Pilih jenis lain</button><span class="judul"><span class="ms">' + IKON[jenis] + '</span>' + e(I.jenis[jenis].label) + '</span>' +
+      w.innerHTML = '<div class="dk-langkah"><button class="btn btn-garis btn-kecil" type="button" id="dk-kembali"><span class="ms">arrow_back</span>' + (st.edit ? 'Batal edit' : 'Pilih jenis lain') + '</button><span class="judul"><span class="ms">' + IKON[jenis] + '</span>' + e(I.jenis[jenis].label) + '</span>' +
         (I.jenis[jenis].sementara ? '<span class="lencana kuning">Susunan sementara</span>' : '') + '</div>' +
+        htmlEdit() +
         '<div data-ai-status class="dk-ai-status"></div>' +
         '<form id="dk-form" novalidate><section class="panel" style="margin-bottom:20px"><div class="grid-form">' + form + '</div></section>' +
         (pakaiCatatan ? '<section class="panel dk-pemilih" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">task_alt</span>' + judulPemilih + ' (opsional)</h2>' +
@@ -555,6 +637,7 @@
         '<div class="dk-kaki"><button class="btn btn-garis" type="button" data-susun-ai data-judul="Susun dokumen, lalu asisten AI mengusulkan kalimat untuk bagian uraian (dibandingkan dulu sebelum dipakai)"><span class="ms">auto_awesome</span>Susun dengan asisten AI</button>' +
         '<button class="btn btn-utama" type="submit"><span class="ms">auto_stories</span>Susun dokumen</button></div></form>';
       $('#dk-kembali', w).onclick = function () { simpanIsian(); beranda(); };
+      pasangEditBar();
       var f = $('#dk-form', w);
       if (jenis === 'narasi') {
         var aturPeriode = function () {
@@ -594,16 +677,30 @@
     }
 
 
-    /* ---------------- 2b. LAPORAN HASIL WEBINAR (v2.5.0) ---------------- */
+    /* ---------------- 2b. LAPORAN HASIL WEBINAR (v2.5.0; v2.6.0) ---------------- */
+    var BELUM = '(belum diverifikasi)';
+    /** v2.6.0: daftar dasar hukum = [{teks, belum}] (server lama: array teks) */
+    function daftarLh() { return (D.info.landasan || []).map(function (x) { return typeof x === 'string' ? { teks: x, belum: false } : x; }); }
+    function teksDaftarLh() { return daftarLh().map(function (x) { return (x.belum ? BELUM + ' ' : '') + x.teks; }).join('\n'); }
+    function kunciLh(t) { return String(t || '').toLowerCase().replace(/[\s.,;:]+/g, ' ').trim(); }
     function htmlLandasanForm() {
-      return '<p style="font-size:13px;color:var(--abu-2);margin-bottom:6px">Satu dasar hukum per baris. Daftar ini muncul sebagai pilihan di setiap laporan webinar. <b>AI tidak pernah menambah rujukan</b>; pastikan nomor dan tahunnya sesuai ketentuan yang berlaku di instansi Anda.</p>' +
-        '<div class="bidang penuh"><label for="dk-lh-daftar">Daftar dasar hukum</label><textarea id="dk-lh-daftar" name="lh_daftar" style="min-height:120px" placeholder="mis. Undang-Undang Nomor … Tahun … tentang …">' + e((D.info.landasan || []).join('\n')) + '</textarea><span class="bantu">Penomoran ditambahkan otomatis di dokumen. Maks. 30 baris.</span><span class="galat"></span></div>';
+      return '<p style="font-size:13px;color:var(--abu-2);margin-bottom:6px">Satu dasar hukum per baris. Daftar ini hanya <b>pilihan cepat</b>: di setiap laporan webinar Anda memilih yang sesuai atau mengetik yang lain. Yang diketik di laporan ikut tersimpan ke sini dengan awalan <b>' + e(BELUM) + '</b>; hapus awalan itu setelah nomor dan tahunnya Anda periksa. <b>AI tidak pernah menambah rujukan.</b></p>' +
+        '<div class="bidang penuh"><label for="dk-lh-daftar">Daftar dasar hukum</label><textarea id="dk-lh-daftar" name="lh_daftar" style="min-height:140px" placeholder="mis. Undang-Undang Nomor … Tahun … tentang …">' + e(teksDaftarLh()) + '</textarea><span class="bantu">Penomoran ditambahkan otomatis di dokumen. Maks. 60 baris.</span><span class="galat"></span></div>';
     }
     /** simpan daftar dasar hukum dari textarea → Promise<boolean> */
     function simpanLandasan(ta) {
       return api('dok.setelan', { landasan: ta.value }).then(function (r) {
         if (!r.ok) { if (r.data && r.data.galat) A.tandaiGalat(ta.closest('.bidang').parentNode, { lh_daftar: r.data.galat.landasan }); toast(r.message, 'galat'); return false; }
-        D.info.landasan = r.data.landasan || []; st.webLh = {}; toast(r.message); return true;
+        D.info.landasan = r.data.landasan || []; toast(r.message); return true;
+      });
+    }
+    /** v2.6.0: tandai satu dasar hukum sudah diperiksa → Promise<boolean> */
+    function verifLandasan(teks, b) {
+      if (b) A.sibuk(b, true);
+      return api('dok.setelan', { landasan_verif: teks }).then(function (r) {
+        if (b) A.sibuk(b, false);
+        if (!r.ok) { toast(r.message, 'galat'); return false; }
+        D.info.landasan = r.data.landasan || []; toast(r.message); return true;
       });
     }
     function aturLandasan(selesai) {
@@ -615,14 +712,17 @@
     function sertDipilih() { return D.web && st.webSert ? D.web.sertifikat.filter(function (z) { return z.id === st.webSert; })[0] || null : null; }
     function materiDipilih() { return D.web && st.webSert ? D.web.materi.filter(function (m) { return m.sertifikat_id === st.webSert; }) : []; }
     function bukaWebinar() {
+      if (st.nilai && st.jenis === 'webinar') st.sisa = { jenis: 'webinar', nilai: st.nilai };   // v2.6.0: uraian pratinjau dipertahankan
       st.jenis = 'webinar'; st.susun = null; st.nilai = null; st.dibuat = null;
       w.innerHTML = '<div class="dk-langkah"><button class="btn btn-garis btn-kecil" type="button" id="dk-kembali"><span class="ms">arrow_back</span>Pilih jenis lain</button><span class="judul"><span class="ms">' + IKON.webinar + '</span>' + e(D.info.jenis.webinar.label) + '</span></div>' +
         '<div class="skeleton" style="height:120px;margin-bottom:16px"></div><div class="skeleton" style="height:200px"></div>';
       $('#dk-kembali', w).onclick = function () { beranda(); };
-      muatWeb().then(function () {
+      muatWeb(!!st.edit).then(function () {
         if (!aktif() || st.jenis !== 'webinar' || st.susun) return;
         if (st.webSert && !sertDipilih()) { toast('Sertifikat yang dipilih tidak ditemukan (mungkin sudah dihapus).', 'info'); st.webSert = ''; }
         var s0 = sertDipilih(); if (s0 && !s0.webinar) st.webSemua = true;
+        var x0 = st.isian.webinar;                                          // v2.6.0: centang landasan dari isian tersimpan (edit)
+        if (x0 && Array.isArray(x0.landasan_pilih) && !Object.keys(st.webLhPilih).length) x0.landasan_pilih.forEach(function (t) { st.webLhPilih[kunciLh(t)] = 1; });
         gambarWebinar();
       }).catch(function (x) {
         if (!aktif() || st.jenis !== 'webinar') return;
@@ -633,60 +733,85 @@
             : A.kosong('error', x.message));
       });
     }
+    /** v2.6.0: pilihan sertifikat dikelompokkan "Belum ada laporan" / "Sudah ada laporan" (dihitung server) */
+    function htmlPilihSert(daftar) {
+      var label = function (z) {
+        return String(z.nama).slice(0, 90) + ' · ' + (z.tanggal_mulai ? tglPendek(z.tanggal_mulai) : z.tahun || 'tanpa tanggal') + (z.siap ? '' : ' (belum lengkap)') + (z.materi ? ' · ' + z.materi + ' materi' : '');
+      };
+      var opsiH = function (l) { return l.map(function (z) { return '<option value="' + e(z.id) + '"' + (z.id === st.webSert ? ' selected' : '') + '>' + e(label(z)) + '</option>'; }).join(''); };
+      var punya = function (z) { return sertSudahAda(z); };
+      var belum = daftar.filter(function (z) { return !punya(z); }), sudah = daftar.filter(punya);
+      return '<div class="bidang penuh"><label for="dk-sert-pilih">Sertifikat <span style="color:var(--merah)">*</span></label><select id="dk-sert-pilih" name="dk_sert" required>' +
+        '<option value="">' + (daftar.length ? 'Pilih sertifikat…' : 'Belum ada sertifikat webinar') + '</option>' +
+        (belum.length ? '<optgroup label="Belum ada laporan (' + belum.length + ')">' + opsiH(belum) + '</optgroup>' : '') +
+        (sudah.length ? '<optgroup label="Sudah ada laporan (' + sudah.length + ')">' + opsiH(sudah) + '</optgroup>' : '') +
+        '</select><span class="galat"></span></div>';
+    }
     function gambarWebinar() {
       hentikanDikte();
       var I = D.info, P = I.profil, x = st.isian.webinar || {}, hari = hariIni(), W = D.web;
       var nilai = function (k, def) { return x[k] !== undefined ? x[k] : def; };
       var B = function (o) { o.nilai = nilai(o.k, o.nilai === undefined ? '' : o.nilai); return A.bidang(o); };
       var daftar = W.sertifikat.filter(function (z) { return st.webSemua || z.webinar || z.id === st.webSert; });
-      var label = function (z) {
-        return String(z.nama).slice(0, 90) + ' · ' + (z.tanggal_mulai ? tglPendek(z.tanggal_mulai) : z.tahun || 'tanpa tanggal') + (z.siap ? '' : ' (belum lengkap)') + (z.materi ? ' · ' + z.materi + ' materi' : '');
-      };
-      w.innerHTML = '<div class="dk-langkah"><button class="btn btn-garis btn-kecil" type="button" id="dk-kembali"><span class="ms">arrow_back</span>Pilih jenis lain</button><span class="judul"><span class="ms">' + IKON.webinar + '</span>' + e(I.jenis.webinar.label) + '</span></div>' +
+      var nWeb = W.sertifikat.filter(function (z) { return z.webinar; }).length, nBelum = W.sertifikat.filter(function (z) { return z.webinar && !z.laporan; }).length;
+      w.innerHTML = '<div class="dk-langkah"><button class="btn btn-garis btn-kecil" type="button" id="dk-kembali"><span class="ms">arrow_back</span>' + (st.edit ? 'Batal edit' : 'Pilih jenis lain') + '</button><span class="judul"><span class="ms">' + IKON.webinar + '</span>' + e(I.jenis.webinar.label) + '</span></div>' +
+        htmlEdit() +
         '<div data-ai-status class="dk-ai-status"></div>' +
         (!I.template.webinar ? '<div class="info-kotak kuning" style="margin-bottom:16px"><span class="ms">build</span><span>Template Laporan Hasil Webinar belum ada. Jalankan <b>setupAppEnvironment</b> sekali lagi, atau buka Pengaturan dokumen → Buat ulang bawaan.</span></div>' : '') +
         '<form id="dk-form" novalidate>' +
-        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">workspace_premium</span>1. Sertifikat webinar</h2><p>Judul, penyelenggara, tanggal, jam pelatihan, dan nomor diambil dari data Sertifikat. Ubah datanya di menu Sertifikat.</p></div></div>' +
-        '<div class="grid-form">' + A.bidang({ k: 'dk_sert', label: 'Sertifikat', tipe: 'select', penuh: true, wajib: true, nilai: st.webSert,
-          opsi: [['', daftar.length ? 'Pilih sertifikat…' : 'Belum ada sertifikat webinar']].concat(daftar.map(function (z) { return [z.id, label(z)]; })) }) +
+        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">workspace_premium</span>1. Sertifikat webinar</h2><p>Judul, penyelenggara, tanggal, jam pelatihan, dan nomor diambil dari data Sertifikat. Satu sertifikat satu laporan.</p></div></div>' +
+        '<div class="dk-ringkas-lap"><span class="lencana biru">' + nWeb + ' sertifikat webinar</span>' + (nBelum ? '<span class="lencana kuning">' + nBelum + ' belum ada laporan</span>' : '<span class="lencana hijau">Semua sudah ada laporan</span>') + '</div>' +
+        '<div class="grid-form" style="margin-top:12px">' + htmlPilihSert(daftar) +
         '<label class="dk-cek penuh"><input type="checkbox" name="dk_semua"' + (st.webSemua ? ' checked' : '') + '> Tampilkan semua sertifikat (bawaan: yang judulnya memuat webinar, seminar, talkshow, atau kuliah umum)</label></div>' +
         '<div id="dk-sert"></div></section>' +
         '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">upload_file</span>2. Materi webinar</h2><p>Asisten AI menulis laporan <b>hanya dari teks materi ini</b>. Teks diambil di browser Anda lalu disimpan privat di Google Drive (folder Sertifikat/Materi).</p></div><span class="lencana biru" id="dk-n-mat"></span></div>' +
         '<div id="dk-materi"></div></section>' +
-        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">gavel</span>3. Landasan hukum</h2><p>Dipilih dari daftar yang Anda simpan sendiri. AI tidak pernah menulis atau menambah rujukan.</p></div></div><div id="dk-lh"></div></section>' +
+        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">gavel</span>3. Landasan hukum</h2><p>Disesuaikan per laporan: centang dari daftar pilihan cepat, atau ketik yang lain. AI tidak pernah menulis atau menambah rujukan.</p></div></div><div id="dk-lh"></div></section>' +
+        '<section class="panel" style="margin-bottom:20px"><div class="panel-kepala"><div><h2><span class="ms">task_alt</span>4. Kinerja Harian, foto, dan SKP (opsional)</h2><p>Pilih catatan Kinerja Harian kegiatan ini: kolase <b>foto dokumentasinya</b> dilampirkan di halaman terakhir laporan. Laporan juga bisa dikaitkan ke SKP agar tercatat di Rekap SKP.</p></div></div><div id="dk-kin"></div></section>' +
         '<section class="panel" style="margin-bottom:20px"><div class="grid-form">' +
         '<div class="dk-sub penuh"><span class="ms">draw</span>Penanda tangan</div>' +
-        B({ k: 'kota', label: 'Dibuat di (kota)', nilai: P.kota, maks: 60 }) + B({ k: 'tanggal_ttd', label: 'Tanggal', tipe: 'date', nilai: hari }) +
-        B({ k: 'jabatan_ttd', label: 'Jabatan', nilai: P.jabatan, maks: 200 }) + B({ k: 'nama', label: 'Nama', nilai: P.nama, maks: 120 }) +
-        B({ k: 'pangkat', label: 'Pangkat/golongan', nilai: P.pangkat_golongan, maks: 80 }) +
+        B({ k: 'kota', label: 'Dibuat di (kota)', nilai: P.kota, maks: 60 }) + B({ k: 'tanggal_ttd', label: 'Pada tanggal', tipe: 'date', nilai: hari }) +
+        B({ k: 'nama', label: 'Nama', nilai: P.nama, maks: 120, bantu: 'Ditulis dengan huruf kapital di bawah "Yang Membuat Laporan".' }) +
+        B({ k: 'pangkat', label: 'Pangkat/golongan', nilai: P.pangkat_golongan, maks: 80, bantu: 'Ditulis persis seperti ini, mis. Penata (III/c).' }) +
         '<div class="bidang"><label for="dk-nip">NIP</label><input id="dk-nip" name="nip" inputmode="numeric" autocomplete="off" maxlength="30" value=""><span class="bantu">Diketik setiap kali, tidak disimpan.</span><span class="galat"></span></div>' +
         '</div></section>' +
         '<div class="dk-kaki"><button class="btn btn-garis" type="submit" data-judul="Susun dari sertifikat & landasan saja; uraian ditandai [isi sendiri] untuk Anda isi"><span class="ms">auto_stories</span>Susun tanpa AI</button>' +
         '<button class="btn btn-utama" type="button" data-susun-ai data-judul="Susun dokumen, lalu asisten AI menulis uraian dari materi (dibandingkan dulu sebelum dipakai)"><span class="ms">auto_awesome</span>Susun dengan asisten AI</button></div></form>';
       var f = $('#dk-form', w);
       $('#dk-kembali', w).onclick = function () { simpanIsian(); beranda(); };
-      $('[name=dk_sert]', f).onchange = function () { st.webSert = this.value; gambarSert(); gambarMateri(); };
+      pasangEditBar();
+      $('[name=dk_sert]', f).onchange = function () { st.webSert = this.value; gambarSert(); gambarMateri(); gambarKinerja(true); };
       $('[name=dk_semua]', f).onchange = function () { simpanIsian(); st.webSemua = this.checked; gambarWebinar(); };
-      gambarSert(); gambarMateri(); gambarLandasan();
+      gambarSert(); gambarMateri(); gambarLandasan(); gambarKinerja(false);
       f.onsubmit = function (ev) { ev.preventDefault(); susun(f, false); };
       $('[data-susun-ai]', w).onclick = function () { susun(f, true); };
       gambarStatusAi();
     }
+    /** v2.6.0: sertifikat ini sudah punya laporan lain (bukan yang sedang diedit)? */
+    function sertSudahAda(z) { return !!(z && z.laporan && !(st.edit && (st.edit.id === z.laporan_id || st.edit.sertifikat_id === z.id))); }
+    function aturSusunWeb() {
+      var z = sertDipilih(), tutup = sertSudahAda(z);
+      $$('#dk-form [type=submit], [data-susun-ai]', w).forEach(function (b) { if (!$('.putar', b)) { b.disabled = tutup; if (tutup) b.title = 'Sertifikat ini sudah punya laporan. Edit laporan itu.'; } });
+      if (!tutup) aturTombolAi();
+    }
     function gambarSert() {
       var box = $('#dk-sert', w); if (!box) return;
       var z = sertDipilih();
-      if (!z) { box.innerHTML = '<div class="info-kotak" style="margin-top:12px"><span class="ms">info</span><span>Pilih sertifikat webinar yang mau dilaporkan. Tidak ada di daftar? Centang "Tampilkan semua sertifikat", atau tambahkan dulu di menu Sertifikat.</span></div>'; return; }
+      if (!z) { box.innerHTML = '<div class="info-kotak" style="margin-top:12px"><span class="ms">info</span><span>Pilih sertifikat webinar yang mau dilaporkan. Tidak ada di daftar? Centang "Tampilkan semua sertifikat", atau tambahkan dulu di menu Sertifikat.</span></div>'; aturSusunWeb(); return; }
       var isi = function (v, kosong) { return v ? e(v) : '<span class="kosong-isi">' + e(kosong || 'kosong') + '</span>'; };
       var tgl = z.tanggal_mulai ? API.tgl(z.tanggal_mulai) + (z.tanggal_berakhir && z.tanggal_berakhir !== z.tanggal_mulai ? ' s.d. ' + API.tgl(z.tanggal_berakhir) : '') : '';
       var tdkTercantum = z.diperiksa ? 'tidak tercantum (sudah diperiksa)' : 'kosong';
       var status = '';
-      if (z.wajib.length) status = '<div class="info-kotak kuning"><span class="ms">error</span><span><b>Data sertifikat belum lengkap:</b> ' + e(z.wajib.join(', ')) + '. Laporan belum bisa disusun. <br><button class="btn btn-garis btn-kecil" type="button" data-ke-sert><span class="ms">open_in_new</span>Lengkapi di menu Sertifikat</button></span></div>';
+      if (sertSudahAda(z)) status = '<div class="info-kotak kuning"><span class="ms">task</span><span><b>Sertifikat ini sudah punya laporan</b>' + (z.laporan_dibuat ? ' (dibuat ' + e(tglPendek(String(z.laporan_dibuat).slice(0, 10))) + ')' : '') + '. Satu sertifikat satu laporan: edit laporan itu bila ada yang perlu diubah.<br><button class="btn btn-utama btn-kecil" type="button" data-buka-lap><span class="ms">edit</span>Edit laporan yang sudah ada</button></span></div>';
+      else if (z.wajib.length) status = '<div class="info-kotak kuning"><span class="ms">error</span><span><b>Data sertifikat belum lengkap:</b> ' + e(z.wajib.join(', ')) + '. Laporan belum bisa disusun. <br><button class="btn btn-garis btn-kecil" type="button" data-ke-sert><span class="ms">open_in_new</span>Lengkapi di menu Sertifikat</button></span></div>';
       else if (!z.siap) status = '<div class="info-kotak kuning"><span class="ms">help</span><span><b>' + e(z.opsional.join(' dan ')) + ' kosong.</b> Lengkapi di menu Sertifikat, atau tandai "sudah diperiksa" bila memang tidak tercantum di sertifikat (ditulis "-" di laporan). <br><button class="btn btn-garis btn-kecil" type="button" data-ke-sert><span class="ms">open_in_new</span>Buka menu Sertifikat</button></span></div>';
-      else status = '<div class="info-kotak hijau"><span class="ms">check_circle</span><span>Data sertifikat siap dipakai.' + (z.laporan ? ' Sudah ada <b>' + z.laporan + ' laporan</b> dari sertifikat ini di riwayat.' : '') + '</span></div>';
+      else status = '<div class="info-kotak hijau"><span class="ms">check_circle</span><span>Data sertifikat siap dipakai.' + (st.edit ? ' Anda sedang mengedit laporan sertifikat ini.' : ' <b>Belum ada laporan</b> dari sertifikat ini.') + '</span></div>';
       box.innerHTML = '<dl class="dk-sert"><dt>Judul kegiatan</dt><dd>' + isi(z.nama) + '</dd><dt>Penyelenggara</dt><dd>' + isi(z.penerbit) + '</dd><dt>Tanggal pelaksanaan</dt><dd>' + isi(tgl) + '</dd>' +
         '<dt>Jam pelatihan</dt><dd>' + isi(z.durasi_jp ? z.durasi_jp + ' JP' : '', tdkTercantum) + '</dd><dt>Nomor sertifikat</dt><dd>' + isi(z.nomor_sertifikat, tdkTercantum) + '</dd></dl>' +
         '<div class="dk-sert-status">' + status + '</div>';
       var k = $('[data-ke-sert]', box); if (k) k.onclick = function () { hentikanDikte(); location.hash = '#/sertifikat'; };
+      var bl = $('[data-buka-lap]', box); if (bl) bl.onclick = function () { bukaEdit(z.laporan_id, bl); };
+      aturSusunWeb();
     }
     function gambarMateri(pesanStatus) {
       var box = $('#dk-materi', w); if (!box) return;
@@ -793,15 +918,74 @@
           });
         } }] });
     }
+    /** v2.6.0: landasan per laporan — centang dari daftar pilihan cepat + ketik yang lain (yang baru masuk daftar, belum diverifikasi) */
     function gambarLandasan() {
       var box = $('#dk-lh', w); if (!box) return;
-      var l = D.info.landasan || [];
+      var l = daftarLh(), x = st.isian.webinar || {}, lain = $('[name=landasan_lain]', box);
+      var nilaiLain = lain ? lain.value : (x.landasan_lain || '');
       box.innerHTML = (l.length ? '<div class="dk-lh">' + l.map(function (t, i) {
-        return '<label class="dk-cek"><input type="checkbox" name="dk_lh" value="' + i + '"' + (st.webLh[i] === false ? '' : ' checked') + '><span>' + e(t) + '</span></label>';
-      }).join('') + '</div>' : '<div class="info-kotak kuning"><span class="ms">gavel</span><span>Belum ada daftar dasar hukum. Isi sekali, lalu pilih di setiap laporan. Tanpa pilihan, bagian ini tetap <b>' + e(KOSONG) + '</b>.</span></div>') +
-        '<div style="margin-top:10px"><button class="btn btn-garis btn-kecil" type="button" data-atur-lh><span class="ms">edit</span>' + (l.length ? 'Ubah daftar' : 'Isi daftar dasar hukum') + '</button></div>';
-      $$('[name=dk_lh]', box).forEach(function (c) { c.onchange = function () { st.webLh[+c.value] = c.checked; }; });
+        return '<div class="dk-lh-item"><label class="dk-cek"><input type="checkbox" name="dk_lh" value="' + i + '"' + (st.webLhPilih[kunciLh(t.teks)] ? ' checked' : '') + '><span>' + e(t.teks) + '</span></label>' +
+          (t.belum ? '<span class="lencana kuning">belum diverifikasi</span><button class="btn btn-garis btn-kecil" type="button" data-lh-verif="' + i + '" title="Nomor dan tahunnya sudah Anda periksa"><span class="ms">verified</span>Sudah diperiksa</button>' : '') + '</div>';
+      }).join('') + '</div>' : '<div class="info-kotak"><span class="ms">gavel</span><span>Daftar pilihan cepat masih kosong. Ketik dasar hukum laporan ini di bawah; yang Anda ketik ikut tersimpan ke daftar untuk laporan berikutnya.</span></div>') +
+        '<div class="bidang penuh" style="margin-top:12px"><label for="dk-lh-lain">Dasar hukum lain untuk laporan ini</label><textarea id="dk-lh-lain" name="landasan_lain" style="min-height:72px" placeholder="Satu dasar hukum per baris, mis. Peraturan … Nomor … Tahun … tentang …"></textarea>' +
+        '<span class="bantu">Penomoran ditambahkan otomatis. Yang belum ada di daftar disimpan ke daftar dengan tanda <b>belum diverifikasi</b> saat dokumen dibuat.</span><span class="galat"></span></div>' +
+        '<div class="dk-lh-baru" id="dk-lh-baru" aria-live="polite"></div>' +
+        '<div style="margin-top:10px"><button class="btn btn-garis btn-kecil" type="button" data-atur-lh><span class="ms">edit</span>' + (l.length ? 'Ubah daftar pilihan cepat' : 'Isi daftar pilihan cepat') + '</button></div>';
+      var ta = $('[name=landasan_lain]', box); ta.value = nilaiLain;
+      var cekBaru = function () {
+        var ada = {}; daftarLh().forEach(function (t) { ada[kunciLh(t.teks)] = 1; });
+        var baru = barisLandasan(ta.value).filter(function (t) { return !ada[kunciLh(t)]; });
+        $('#dk-lh-baru', box).innerHTML = baru.map(function (t) { return '<p><span class="lencana kuning">belum ada di daftar</span> ' + e(t) + '</p>'; }).join('');
+      };
+      ta.oninput = cekBaru; cekBaru();
+      $$('[name=dk_lh]', box).forEach(function (c) { c.onchange = function () { var k = kunciLh(l[+c.value].teks); if (c.checked) st.webLhPilih[k] = 1; else delete st.webLhPilih[k]; }; });
+      $$('[data-lh-verif]', box).forEach(function (b) {
+        b.onclick = function () { verifLandasan(l[+b.getAttribute('data-lh-verif')].teks, b).then(function (ok) { if (ok && aktif() && st.jenis === 'webinar' && !st.susun) gambarLandasan(); }); };
+      });
       $('[data-atur-lh]', box).onclick = function () { aturLandasan(function () { if (aktif() && st.jenis === 'webinar' && !st.susun) gambarLandasan(); }); };
+    }
+    /** v2.6.0: catatan Kinerja Harian (foto dokumentasi) + SKP. ubahSert = sertifikat baru dipilih → urutan catatan menyesuaikan tanggalnya */
+    function gambarKinerja(ubahSert) {
+      var box = $('#dk-kin', w); if (!box) return;
+      var x = st.isian.webinar || {}, z = sertDipilih(), semua = (opsi.catatan || []).slice(), skpList = opsi.skp || [];
+      var kSel = $('[name=kinerja_id]', box), sSel = $('[name=skp_id]', box), fSel = $('[name=pakai_foto]', box);
+      var kid = kSel ? kSel.value : (x.kinerja_id || ''), sid = sSel ? sSel.value : (x.skp_id || ''), pakai = fSel ? fSel.checked : x.pakai_foto !== false;
+      var acuan = z && z.tanggal_mulai ? String(z.tanggal_mulai).slice(0, 10) : '', akhir = z && z.tanggal_berakhir ? String(z.tanggal_berakhir).slice(0, 10) : acuan;
+      var jarak = function (r) { return acuan ? Math.abs(new Date(String(r.tanggal).slice(0, 10) + 'T12:00:00') - new Date(acuan + 'T12:00:00')) : 0; };
+      semua.sort(function (a, b) { return acuan ? jarak(a) - jarak(b) : (a.tanggal < b.tanggal ? 1 : a.tanggal > b.tanggal ? -1 : 0); });
+      var daftar = semua.slice(0, 120);
+      if (kid && !daftar.some(function (r) { return r.id === kid; })) daftar = semua.filter(function (r) { return r.id === kid; }).concat(daftar);
+      var hariIniW = function (r) { var t = String(r.tanggal).slice(0, 10); return acuan && t >= acuan && t <= (akhir || acuan); };
+      var r0 = kid ? semua.filter(function (r) { return r.id === kid; })[0] : null;
+      if (!r0 && !kid) {                                                  // tepat satu catatan pada tanggal webinar → disarankan (tidak dipilih otomatis)
+        var cocok = semua.filter(hariIniW);
+        if (cocok.length === 1) st.saranKin = cocok[0].id; else st.saranKin = '';
+      }
+      box.innerHTML = '<div class="grid-form">' +
+        '<div class="bidang penuh"><label for="dk-kin-pilih">Catatan Kinerja Harian</label><select id="dk-kin-pilih" name="kinerja_id"><option value="">Tidak memakai catatan</option>' +
+        daftar.map(function (r) { return '<option value="' + e(r.id) + '"' + (r.id === kid ? ' selected' : '') + '>' + e(tglPendek(r.tanggal) + ' · ' + String(r.kegiatan || '').slice(0, 80) + (r.url_foto ? ' · ada foto' : '') + (hariIniW(r) ? ' · tanggal webinar' : '')) + '</option>'; }).join('') +
+        '</select><span class="bantu">Diurutkan dari yang tanggalnya paling dekat dengan tanggal webinar. Satu catatan boleh dipakai di beberapa laporan.</span><span class="galat"></span></div>' +
+        '<div class="bidang penuh"><label for="dk-skp-pilih">Kaitkan ke SKP</label><select id="dk-skp-pilih" name="skp_id"><option value="">Tidak dikaitkan</option>' +
+        skpList.map(function (s2) { return '<option value="' + e(s2.id) + '"' + (s2.id === sid ? ' selected' : '') + '>' + e(s2.nama + (s2.status === 'Arsip' ? ' (arsip)' : '')) + '</option>'; }).join('') +
+        '</select><span class="bantu">Laporan tercatat di Rekap SKP yang dipilih. Bawaan: SKP dari catatan yang dipilih.</span><span class="galat"></span></div></div>' +
+        '<div id="dk-foto-isi"></div>';
+      var gambarFoto = function () {
+        var fb = $('#dk-foto-isi', box), id = $('[name=kinerja_id]', box).value, r = id ? semua.filter(function (q) { return q.id === id; })[0] : null;
+        var saran = !id && st.saranKin ? semua.filter(function (q) { return q.id === st.saranKin; })[0] : null;
+        if (!r) { fb.innerHTML = saran ? '<div class="info-kotak" style="margin-top:12px"><span class="ms">lightbulb</span><span>Ada catatan pada tanggal webinar: <b>' + e(saran.kegiatan) + '</b>' + (saran.url_foto ? ' (ada foto)' : '') + '. <button class="btn btn-garis btn-kecil" type="button" data-pakai-saran><span class="ms">check</span>Pakai catatan ini</button></span></div>' : ''; 
+          var ps = $('[data-pakai-saran]', fb); if (ps) ps.onclick = function () { $('[name=kinerja_id]', box).value = saran.id; $('[name=kinerja_id]', box).onchange(); };
+          return; }
+        fb.innerHTML = r.url_foto ? '<div class="dk-foto"><img src="' + e(r.url_foto) + '" alt="Kolase foto dokumentasi catatan ' + e(r.kegiatan) + '" referrerpolicy="no-referrer" loading="lazy">' +
+          '<label class="dk-cek"><input type="checkbox" name="pakai_foto"' + (pakai ? ' checked' : '') + '><span>Lampirkan foto dokumentasi ini di halaman terakhir laporan (judul "FOTO KEGIATAN").</span></label></div>'
+          : '<div class="info-kotak kuning" style="margin-top:12px"><span class="ms">hide_image</span><span>Catatan ini belum punya foto dokumentasi, jadi laporan tanpa lampiran foto. Tambahkan foto di tab Catatan Harian bila perlu.</span></div>';
+        var cb = $('[name=pakai_foto]', fb); if (cb) cb.onchange = function () { pakai = cb.checked; };
+      };
+      $('[name=kinerja_id]', box).onchange = function () {
+        var r = semua.filter(function (q) { return q.id === this.value; }, this)[0], sk = $('[name=skp_id]', box);
+        if (r && !sk.value) { var ps = parseKaitan(r.kaitan_skp); if (ps.length && skpList.some(function (s3) { return s3.id === ps[0].skp; })) sk.value = ps[0].skp; }
+        pakai = true; gambarFoto();
+      };
+      gambarFoto();
     }
 
     /* ---------------- pemilih catatan (nota & laporan) ---------------- */
@@ -866,8 +1050,11 @@
         var zs = sertDipilih();
         if (!zs) { A.tandaiGalat(f, { dk_sert: 'Pilih sertifikat webinar' }); return toast('Pilih sertifikat webinar dulu.', 'galat'); }
         if (!zs.siap) { A.tandaiGalat(f, { dk_sert: 'Data sertifikat belum lengkap' }); return toast('Data sertifikat belum lengkap. Lengkapi dulu di menu Sertifikat.', 'galat'); }
+        if (sertSudahAda(zs)) { A.tandaiGalat(f, { dk_sert: 'Sudah ada laporan' }); return toast('Sertifikat ini sudah punya laporan. Edit laporan itu dari Riwayat dokumen.', 'galat'); }
         isian.sertifikat_id = zs.id;
-        isian.landasan = (D.info.landasan || []).filter(function (t, i) { return st.webLh[i] !== false; }).join('\n');
+        var pilihLh = daftarLh().filter(function (t) { return st.webLhPilih[kunciLh(t.teks)]; }).map(function (t) { return t.teks; }), adaLh = {}, semuaLh = [];   // v2.6.0
+        pilihLh.concat(barisLandasan(isian.landasan_lain || '')).forEach(function (t) { var k = kunciLh(t); if (!adaLh[k]) { adaLh[k] = 1; semuaLh.push(t); } });
+        isian.landasan = semuaLh.join('\n'); isian.landasan_pilih = pilihLh;
         if (denganAi && !materiDipilih().length) toast('Belum ada materi: dokumen disusun tanpa AI. Unggah materinya untuk memakai asisten AI.', 'info');
       }
       var g = {};
@@ -880,19 +1067,26 @@
       simpanIsian();
       var ids = j === 'narasi' || j === 'webinar' ? [] : j === 'notula' ? (st.sumber ? [st.sumber] : []) : Object.keys(st.pilih);
       A.sibuk(b, true, 'Menyusun…');
-      api('dok.susun', { jenis: j, isian: isian, catatan_ids: ids }, { timeout: 90000 }).then(function (r) {
+      var kirimS = { jenis: j, isian: isian, catatan_ids: ids };
+      if (st.edit) kirimS.ganti_id = st.edit.id;                         // v2.6.0: laporan yang sedang diedit tidak dihitung "sudah ada"
+      api('dok.susun', kirimS, { timeout: 90000 }).then(function (r) {
         A.sibuk(b, false);
         if (!aktif()) return;
         if (!r.ok) {
           aturTombolAi();
+          if (r.data && r.data.ada_id) return tawarkanEdit(r.data.ada_id, (r.data.galat && r.data.galat.sertifikat_id) || r.message);
           if (r.data && r.data.galat) {
             if (j === 'webinar' && r.data.galat.sertifikat_id) { r.data.galat.dk_sert = r.data.galat.sertifikat_id; A.tandaiGalat(f, r.data.galat); return toast(r.data.galat.sertifikat_id, 'galat'); }
             A.tandaiGalat(f, r.data.galat);
           }
           return toast(r.message, 'galat');
         }
-        st.susun = r.data; st.nilai = JSON.parse(JSON.stringify(r.data.nilai)); st.dibuat = null; st.bukti = !!D.info.bukti_otomatis;
+        st.susun = r.data; st.nilai = JSON.parse(JSON.stringify(r.data.nilai)); st.dibuat = null; st.bukti = !!D.info.bukti_otomatis; st.isianTerakhir = isian;
+        var dip = 0;                                                     // v2.6.0: uraian yang sudah ditulis di pratinjau tidak hilang saat isian diubah
+        if (st.sisa && st.sisa.jenis === j) r.data.kolom.forEach(function (k) { var lama = st.sisa.nilai[k[0]]; if (lama && berisi(lama) && !berisi(st.nilai[k[0]])) { st.nilai[k[0]] = lama; dip++; } });
+        st.sisa = null;
         pratinjau();
+        if (dip) toast(dip + ' bagian dari pratinjau sebelumnya dipertahankan.', 'info');
         if (denganAi && !(j === 'webinar' && !materiDipilih().length)) {
           if (keadaanAi() === 'siap') draf($('[data-draf]', w));
           else toast(alasanAi() + ': dokumen disusun dari catatan & isian apa adanya.', 'info');
@@ -900,6 +1094,10 @@
       });
     }
 
+    /** v2.6.0: sertifikat sudah punya laporan → tawarkan membuka laporan itu untuk diedit */
+    function tawarkanEdit(id, pesan) {
+      A.konfirmasi('Sertifikat ini sudah punya laporan', pesan + ' Buka laporan itu sekarang?', 'Edit laporan').then(function (ya) { if (ya && aktif()) bukaEdit(id); });
+    }
     function jejak() { return JSON.stringify(st.nilai); }
     function daftarKosong() { return st.susun.kolom.filter(function (k) { return String(st.nilai[k[0]] || '').indexOf(KOSONG) > -1; }).map(function (k) { return k[1]; }); }
     function pasangNilai(k, v) {
@@ -912,8 +1110,9 @@
       hentikanDikte();
       var R = st.susun, I = D.info, judulKertas = { nota: 'NOTA DINAS', notula: 'NOTULA', laporan: 'LAPORAN', webinar: 'LAPORAN', narasi: 'NARASI CAPAIAN KINERJA' }[R.jenis];
       var nCat = R.catatan_ids.length;
-      w.innerHTML = '<div class="dk-langkah"><button class="btn btn-garis btn-kecil" type="button" id="dk-ke-form"><span class="ms">arrow_back</span>Ubah isian</button><span class="judul"><span class="ms">preview</span>Pratinjau ' + e(I.jenis[R.jenis].label) + '</span>' +
+      w.innerHTML = '<div class="dk-langkah"><button class="btn btn-garis btn-kecil" type="button" id="dk-ke-form"><span class="ms">arrow_back</span>Ubah isian</button><span class="judul"><span class="ms">' + (st.edit ? 'edit_document' : 'preview') + '</span>' + (st.edit ? 'Edit ' : 'Pratinjau ') + e(I.jenis[R.jenis].label) + '</span>' +
         '<span class="ujung"><button class="btn btn-utama btn-kecil" type="button" data-draf data-judul="Asisten AI mengusulkan kalimat untuk bagian uraian dari catatan & isian (dibandingkan dulu sebelum dipakai)"><span class="ms">auto_awesome</span>Asisten AI: tulis uraian</button></span></div>' +
+        htmlEdit() +
         '<div data-ai-status class="dk-ai-status"></div>' +
         (R.info && R.info.length ? '<div class="info-kotak" style="margin-bottom:14px"><span class="ms">info</span><span>' + R.info.map(e).join('<br>') + '</span></div>' : '') +
         '<div class="info-kotak" style="margin-bottom:14px"><span class="ms">edit</span><span>Klik teks pada lembar di bawah untuk mengubahnya. Bagian berwarna kuning masih bertanda <b>' + e(KOSONG) + '</b>. Format akhir (huruf, margin, kertas) mengikuti template Google Docs.</span></div>' +
@@ -923,11 +1122,12 @@
           if (k[2]) return '<div class="dk-blok"><div class="dk-blok-kepala"><label for="' + id + '">' + e(k[1]) + '</label><span class="dk-tbl">' + tombolMic() + tombolRapikan('data-ai="' + e(k[0]) + '"') + '</span></div>' +
             '<textarea class="dk-f" id="' + id + '" data-k="' + e(k[0]) + '" rows="1"></textarea><div class="dk-alat"><span class="dk-dengar" aria-live="polite"></span></div></div>';
           return '<div class="dk-baris"><label for="' + id + '">' + e(k[1]) + '</label><span class="titik">:</span><textarea class="dk-f" id="' + id + '" data-k="' + e(k[0]) + '" rows="1"></textarea></div>';
-        }).join('') + '</div>' +
+        }).join('') +
+        (R.foto && R.foto.url ? '<div class="dk-lampiran"><b>Lampiran (halaman terakhir): FOTO KEGIATAN</b><img src="' + e(R.foto.url) + '" alt="Kolase foto dokumentasi yang dilampirkan" referrerpolicy="no-referrer" loading="lazy"></div>' : '') + '</div>' +
         '<div class="dk-status" id="dk-status"></div>' +
         (nCat ? '<div style="max-width:780px;margin:12px auto 0"><label class="dk-cek"><input type="checkbox" id="dk-bukti"' + (st.bukti ? ' checked' : '') + '><span>Jadikan PDF ini <b>bukti</b> untuk ' + nCat + ' catatan sumber yang belum punya bukti (bukti yang sudah ada tidak ditimpa).</span></label></div>' : '') +
         '<div class="dk-kaki" style="max-width:780px;margin-left:auto;margin-right:auto"><span class="kiri"><button class="btn btn-garis" type="button" id="dk-salin"><span class="ms">content_copy</span>Salin teks</button></span>' +
-        '<button class="btn btn-garis" type="button" data-fmt="docx"><span class="ms">description</span>Unduh Word</button><button class="btn btn-utama" type="button" data-fmt="pdf"><span class="ms">picture_as_pdf</span>Unduh PDF</button></div>';
+        '<button class="btn btn-garis" type="button" data-fmt="docx"><span class="ms">description</span><span data-lb>Unduh Word</span></button><button class="btn btn-utama" type="button" data-fmt="pdf"><span class="ms">picture_as_pdf</span><span data-lb>Unduh PDF</span></button></div>';
       $$('.dk-f', w).forEach(function (t) {
         t.value = st.nilai[t.getAttribute('data-k')];
         t.classList.toggle('dk-kosong', t.value.indexOf(KOSONG) > -1);
@@ -936,6 +1136,7 @@
       });
       requestAnimationFrame(function () { $$('.dk-f', w).forEach(tinggiOtomatis); });
       $('#dk-ke-form', w).onclick = function () { bukaForm(R.jenis); };
+      pasangEditBar(); labelSimpan();
       if (R.jenis === 'webinar') { var bd = $('[data-draf]', w); bd.setAttribute('data-judul', 'Asisten AI menulis uraian dari materi webinar (dibandingkan dulu sebelum dipakai)'); bd.lastChild.textContent = 'Asisten AI: tulis dari materi'; }
       if ($('#dk-bukti', w)) $('#dk-bukti', w).onchange = function () { st.bukti = this.checked; st.dibuat = null; status(); };
       $('#dk-salin', w).onclick = function () {
@@ -954,9 +1155,19 @@
     }
     function status() {
       var box = $('#dk-status', w); if (!box) return;
-      var k = daftarKosong(), simpan = st.dibuat && st.dibuat.jejak === jejak();
+      var k = daftarKosong(), simpan = st.dibuat && st.dibuat.jejak === jejak(), nb = 0;
+      if (st.susun && st.susun.jenis === 'webinar') {                    // v2.6.0: dasar hukum yang belum diperiksa
+        var daf = {}; daftarLh().forEach(function (t) { daf[kunciLh(t.teks)] = t.belum ? 1 : 2; });
+        nb = barisLandasan(st.nilai.landasan).filter(function (t) { return daf[kunciLh(t)] !== 2; }).length;
+      }
       box.innerHTML = (k.length ? '<span class="lencana kuning">' + k.length + ' isian masih ' + e(KOSONG) + '</span>' : '<span class="lencana hijau">Semua isian terisi</span>') +
-        (simpan ? '<span class="lencana biru">Tersimpan di riwayat</span>' : st.dibuat ? '<span class="lencana abu">Ada perubahan sejak disimpan, unduh berikutnya membuat versi baru</span>' : '');
+        (nb ? '<span class="lencana kuning">' + nb + ' dasar hukum belum diverifikasi</span>' : '') +
+        (simpan ? '<span class="lencana biru">Tersimpan di riwayat</span>' : st.dibuat ? '<span class="lencana abu">Ada perubahan sejak disimpan: simpan lagi untuk memperbarui dokumen ini</span>' : '');
+      labelSimpan();
+    }
+    /** v2.6.0: label tombol unduh sesuai mode (dokumen baru / edit) */
+    function labelSimpan() {
+      $$('[data-fmt]', w).forEach(function (b) { var lb = $('[data-lb]', b); if (lb) lb.textContent = (st.edit && !(st.dibuat && st.dibuat.jejak === jejak()) ? 'Simpan & unduh ' : 'Unduh ') + (b.getAttribute('data-fmt') === 'pdf' ? 'PDF' : 'Word'); });
     }
     function unduh(fmt, b) {
       var R = st.susun;
@@ -971,16 +1182,33 @@
         if (!ya) return;
         A.sibuk(b, true, 'Membuat…');
         var buktiOn = !!(st.bukti && R.catatan_ids.length);
-        api('dok.buat', { jenis: R.jenis, nilai: st.nilai, judul: R.judul, tanggal: R.tanggal, format: fmt, catatan_ids: R.catatan_ids, skp_ids: R.skp_ids, bukti: buktiOn, sertifikat_id: R.sertifikat_id || '' }, { timeout: 180000 }).then(function (x) {
+        var kirimB = { jenis: R.jenis, nilai: st.nilai, judul: R.judul, tanggal: R.tanggal, format: fmt, catatan_ids: R.catatan_ids, skp_ids: R.skp_ids, bukti: buktiOn, sertifikat_id: R.sertifikat_id || '',
+          ganti_id: st.edit ? st.edit.id : '', foto_id: R.foto && R.foto.catatan_id ? R.foto.catatan_id : '', isian: isianSimpan(R.jenis) };   // v2.6.0
+        api('dok.buat', kirimB, { timeout: 180000 }).then(function (x) {
           A.sibuk(b, false);
-          if (!x.ok) return toast(x.message, 'galat');
+          if (!x.ok) {
+            if (x.code === 'SUDAH_ADA' && x.data && x.data.id) return tawarkanEdit(x.data.id, x.message);
+            if (x.code === 'SETUP') return toast('Butuh satu langkah lagi: jalankan setupAppEnvironment (versi 2.6.0) di editor Apps Script, lalu coba lagi.', 'galat');
+            return toast(x.message, 'galat');
+          }
           unduhB64(x.data.berkas);
+          var baru = !st.edit;
           st.dibuat = { id: x.data.riwayat.id, jejak: jejak() };
+          if (!st.edit) st.edit = { id: x.data.riwayat.id, jenis: R.jenis, judul: R.judul || D.info.jenis[R.jenis].label, sertifikat_id: R.sertifikat_id || '', baru: true };   // simpan berikutnya = memperbarui dokumen ini
+          if (x.data.landasan) D.info.landasan = x.data.landasan;
           toast(x.message + (x.data.asing && x.data.asing.length ? ' Placeholder tidak dikenal di template: ' + x.data.asing.join(', ') + '.' : ''), x.data.asing && x.data.asing.length ? 'info' : '');
-          D.riwayat = null; muatRiwayat(true);
-          if (R.jenis === 'webinar' && D.web) D.web.sertifikat.forEach(function (z) { if (z.id === R.sertifikat_id) z.laporan = (z.laporan || 0) + 1; });
-          if (x.data.bukti && x.data.bukti.diisi && opsi.segarCatatan) opsi.segarCatatan();
-          if (aktif()) status();
+          muatRiwayat(true);                                             // daftar lama tetap tampil sampai yang baru datang
+          if (R.jenis === 'webinar' && D.web && baru) D.web.sertifikat.forEach(function (z) {
+            if (z.id !== R.sertifikat_id) return;
+            if (!z.laporan && z.webinar && D.info.webinar_belum) D.info.webinar_belum--;
+            z.laporan = (z.laporan || 0) + 1; z.laporan_id = x.data.riwayat.id; z.laporan_dibuat = x.data.riwayat.dibuat;
+          });
+          if (x.data.bukti && (x.data.bukti.diisi || x.data.bukti.dipindah) && opsi.segarCatatan) opsi.segarCatatan();
+          if (aktif() && st.susun === R) {
+            status(); labelSimpan();
+            var bar = $('.dk-edit', w);
+            if (!bar) { var ai = $('[data-ai-status]', w); if (ai) { ai.insertAdjacentHTML('beforebegin', htmlEdit()); pasangEditBar(); } }
+          }
         });
       });
     }
